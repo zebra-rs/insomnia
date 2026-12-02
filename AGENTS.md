@@ -24,6 +24,12 @@ used to consume.
 ## Commands
 
 `protoc` must be on PATH: `build.rs` compiles `proto/*.proto` with tonic-prost-build.
+Two scripts prepare an Ubuntu/Debian host: `packaging/setup-build-env.sh` installs the
+build tools (a C toolchain, `protoc`, Rust, cargo-deb), and
+`packaging/setup-runtime-env.sh` the third-party programs insomnia drives (nftables,
+strongSwan with both plugin packages, keepalived, Kea; `--bdd` adds `dhcpcd-base`,
+`--dry-run` only prints). The second is what the .deb's Depends and Recommends do for an
+installed package: a package added to `[package.metadata.deb]` belongs in it too.
 
 ```sh
 cargo build                                   # debug binary

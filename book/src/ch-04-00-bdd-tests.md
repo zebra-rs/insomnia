@@ -32,6 +32,10 @@ for zebra-rs reads the same in insomnia.
   too; see `KEA_PREFIX` below.
 - Optional: the `allure` CLI to browse the HTML report.
 
+`packaging/setup-runtime-env.sh --bdd` installs the strongSwan,
+keepalived, Kea and dhcpcd packages above on Ubuntu or Debian, and
+starts strongSwan; `--dry-run` shows what it would do.
+
 ## Staging the toolchain
 
 A run never resolves binaries through `/usr` directly. `make -C bdd stage`
