@@ -7,8 +7,10 @@
 //! `dhcp4.rs`, with VyOS's verify() rules as skip-with-warning.
 //!
 //! Deviations from VyOS, all deliberate:
+//! - the list of links is `pool <name>`, not VyOS's
+//!   `shared-network-name <name>`, as for DHCPv4 (dhcp4.rs);
 //! - Kea never listens on `"*"` (DH8): with no `listen-interface`, the
-//!   listen set is the shared-network and subnet `interface` leaves
+//!   listen set is the pool and subnet `interface` leaves
 //!   plus the interfaces of the instance's VRF that carry an address
 //!   inside an enabled subnet. An interface joins only once its
 //!   link-local address has finished duplicate address detection:
@@ -28,7 +30,7 @@
 //! - `stat_cmds` is loaded, as for DHCPv4;
 //! - an `interface` leaf naming an interface that does not exist is
 //!   dropped with a warning (Kea would refuse the whole configuration);
-//! - a subnet with no `interface` of its own or of its shared network
+//! - a subnet with no `interface` of its own or of its pool
 //!   gets the one interface of the VRF that carries an address inside
 //!   it: Kea 2.4 selects a subnet for a directly connected client only
 //!   by `interface`, and answers NoAddrsAvail otherwise (relayed
@@ -79,12 +81,14 @@ pub struct Server6 {
     pub log_level: Option<Flex>,
     pub preference: Option<Flex>,
     pub global_parameters: Option<GlobalParameters>,
-    pub shared_network_name: Vec<SharedNetwork6>,
+    /// `pool <name>`, with VyOS's name as an alias: see `Server4::pool`.
+    #[serde(alias = "shared-network-name")]
+    pub pool: Vec<SharedNetwork6>,
 }
 
 impl Server6 {
     pub fn is_empty(&self) -> bool {
-        self.shared_network_name.is_empty() && self.listen_interface.is_empty()
+        self.pool.is_empty() && self.listen_interface.is_empty()
     }
 }
 
@@ -374,14 +378,14 @@ pub fn render(server: &Server6, ctx: &Context) -> Render {
     let mut nets: Vec<Net6> = Vec::new();
     let mut named: BTreeSet<String> = BTreeSet::new();
     let mut delegated: Vec<Net6> = Vec::new();
-    for network in &server.shared_network_name {
+    for network in &server.pool {
         let Some(name) = network.name.as_ref().map(Flex::to_string) else {
             continue;
         };
         if network.disable {
             continue;
         }
-        let nscope = format!("{scope} shared-network-name {name}");
+        let nscope = format!("{scope} pool {name}");
         if network.subnet.is_empty() {
             warnings.push(format!("{nscope} skipped: no subnet"));
             continue;
@@ -964,6 +968,21 @@ mod tests {
         render(&tree.default, &ctx6("default", links))
     }
 
+    /// A zebra-rs from before the rename sends VyOS's key. It must read
+    /// as the same tree, in the global table and in a VRF, not as a
+    /// tree with no pool.
+    #[test]
+    fn the_old_shared_network_name_key_is_still_read() {
+        for key in ["pool", "shared-network-name"] {
+            let json = format!(
+                r#"{{"{key}": [{{"name":"LAN"}}],"vrf": [{{"name":"red","{key}": [{{"name":"A"}},{{"name":"B"}}]}}]}}"#
+            );
+            let tree: Server6Tree = serde_json::from_str(&json).unwrap();
+            assert_eq!(tree.default.pool.len(), 1, "{key}");
+            assert_eq!(tree.vrf[0].server.pool.len(), 2, "{key}");
+        }
+    }
+
     #[test]
     fn golden_render() {
         let links = snapshot(&[
@@ -974,7 +993,7 @@ mod tests {
         let json = r#"{
             "global-parameters": {"name-server": ["2001:db8::53"]},
             "preference": 10,
-            "shared-network-name": [
+            "pool": [
                 {"name":"LAN","interface":"lan2",
                  "option":{"domain-search": ["example.com"],"sip-server": ["2001:db8::5060","sip.example"]},
                  "subnet": [{"prefix":"2001:db8:1::/64","subnet-id":1,
@@ -1151,7 +1170,7 @@ mod tests {
         let (l, mut a) = link(2, "lan1", None, &["fe80::1/64", "2001:db8:1::1/64"]);
         a[0].tentative = true;
         let links = snapshot(&[(l, a)]);
-        let json = r#"{"disable-route-autoinstall":null,"shared-network-name": [{"name":"LAN","subnet": [{"prefix":"2001:db8:1::/64","subnet-id":1,
+        let json = r#"{"disable-route-autoinstall":null,"pool": [{"name":"LAN","subnet": [{"prefix":"2001:db8:1::/64","subnet-id":1,
             "range": [{"name":0,"start":"2001:db8:1::100","stop":"2001:db8:1::1ff"}],
             "prefix-delegation":{"prefix": [{"prefix":"2001:db8:8000::","delegated-length":56,"prefix-length":48}]}}]}]}"#;
         let r = render_str(json, &links);
@@ -1180,14 +1199,14 @@ mod tests {
     }
 
     /// A directly connected subnet gets its interface named, unless the
-    /// subnet or its shared network names one.
+    /// subnet or its pool names one.
     #[test]
     fn connected_subnet_gets_interface() {
         let links = snapshot(&[
             link(2, "lan1", None, &["fe80::1/64", "2001:db8:1::1/64"]),
             link(3, "lan2", None, &["fe80::2/64", "2001:db8:2::1/64"]),
         ]);
-        let json = r#"{"shared-network-name": [
+        let json = r#"{"pool": [
             {"name":"A","subnet": [{"prefix":"2001:db8:1::/64","subnet-id":1,"range": [{"name":0,"start":"2001:db8:1::100","stop":"2001:db8:1::1ff"}]}]},
             {"name":"B","interface":"lan1","subnet": [{"prefix":"2001:db8:2::/64","subnet-id":2,"range": [{"name":0,"start":"2001:db8:2::100","stop":"2001:db8:2::1ff"}]}]}
         ]}"#;
@@ -1202,7 +1221,7 @@ mod tests {
     #[test]
     fn skips_with_warnings() {
         let links = snapshot(&[link(2, "lan1", None, &["fe80::1/64", "2001:db8:1::1/64"])]);
-        let json = r#"{"shared-network-name": [{"name":"LAN","subnet": [
+        let json = r#"{"pool": [{"name":"LAN","subnet": [
             {"prefix":"2001:db8:1::/64","subnet-id":1,"interface":"eth9",
              "range": [
                 {"name":"half","start":"2001:db8:1::100"},
@@ -1223,7 +1242,7 @@ mod tests {
             {"prefix":"2001:db8:1::/48","subnet-id":2}
         ]}]}"#;
         let r = render_str(json, &links);
-        let n = "service dhcpv6-server shared-network-name LAN subnet";
+        let n = "service dhcpv6-server pool LAN subnet";
         assert_eq!(
             r.warnings,
             [

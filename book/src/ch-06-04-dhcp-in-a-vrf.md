@@ -8,13 +8,13 @@ same service inside that VRF.
 set vrf red
 set interface lanred vrf red
 set interface lanred ipv4 address 10.1.0.1/24
-set service dhcp-server vrf red shared-network-name TENANT subnet 10.1.0.0/24 subnet-id 1
-set service dhcp-server vrf red shared-network-name TENANT subnet 10.1.0.0/24 range 0 start 10.1.0.100
-set service dhcp-server vrf red shared-network-name TENANT subnet 10.1.0.0/24 range 0 stop 10.1.0.149
+set service dhcp-server vrf red pool TENANT subnet 10.1.0.0/24 subnet-id 1
+set service dhcp-server vrf red pool TENANT subnet 10.1.0.0/24 range 0 start 10.1.0.100
+set service dhcp-server vrf red pool TENANT subnet 10.1.0.0/24 range 0 stop 10.1.0.149
 commit
 ```
 
-The top-level leaves (`service dhcp-server shared-network-name …`)
+The top-level leaves (`service dhcp-server pool …`)
 remain the service of the default routing table. zebra-rs refuses
 `vrf default` at commit: the default table is configured at the top
 level.
@@ -29,7 +29,7 @@ default one.
   own configuration and their own lease file under
   `/var/lib/insomnia/kea/<vrf>/`.
 - **Overlapping addresses are fine.** VRF `red` and VRF `blue` can both
-  serve `10.1.0.0/24`, and both can use `subnet-id 1`. Shared-network
+  serve `10.1.0.0/24`, and both can use `subnet-id 1`. Pool
   names, subnet ids and leases are per instance.
 - **Relays.** One `insomnia-dhcp-relay` process relays for every VRF. A
   VRF instance's sockets are bound to that VRF, so its servers are

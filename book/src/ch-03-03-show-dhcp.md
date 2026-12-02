@@ -14,9 +14,9 @@ show dhcpv6 relay [vrf <name>] statistics
 show process [<name>]
 ```
 
-A *pool* is a shared network: `pool LAN` keeps the rows of
-`shared-network-name LAN`. Without `vrf <name>` the server views show
-the server of the default routing table.
+The `pool` filter names a pool of the configuration: `pool LAN` keeps
+the rows of `service dhcp-server pool LAN`. Without `vrf <name>` the
+server views show the server of the default routing table.
 
 ## show dhcp server leases
 
@@ -91,7 +91,7 @@ IPv6 address        MAC address        State   Last communication   Lease expira
 | `DHCP server is not configured` | No `service dhcp-server` configuration (for that VRF) |
 | `DHCP server is disabled` | The tree has `disable` set |
 | `DHCP server is not running` | Kea does not answer on its control socket |
-| `DHCP pool "X" does not exist` | No shared network of that name |
+| `DHCP pool "X" does not exist` | No pool of that name |
 
 The DHCPv6 views say `DHCPv6 server …`, and the VRF views add
 `for VRF <name>`.

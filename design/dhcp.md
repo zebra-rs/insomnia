@@ -134,6 +134,25 @@ instead of storing something that is silently ignored:
 `[ext]` marks a zebra-rs extension. There are none in the config tree. The
 two relay show commands in §11 are extensions.
 
+### 3.4 One rename: `pool`
+
+Since 2026-12-02 the servers' list of physical networks is `pool <name>`,
+where VyOS has `shared-network-name <name>`. It is a deliberate deviation,
+the only one in the four trees:
+
+- The show commands, VyOS's included, already call the thing a pool
+  (`show dhcp server leases pool <name>`), so the configuration and the
+  output now use one word.
+- It still renders to a Kea shared network. What Kea calls `pools` are the
+  `range`s of a subnet.
+- Everything below a pool keeps VyOS's leaf names, so a VyOS line ports by
+  that one substitution.
+- A saved configuration with `shared-network-name` no longer loads. insomnia
+  still reads the old JSON key, so an insomnia newer than its zebra-rs keeps
+  serving.
+
+The text below says "shared network" where it means Kea's object.
+
 ## 4. Server engine (DH2)
 
 ### 4.1 Kea from the Ubuntu archive
@@ -197,12 +216,12 @@ crates appear in insomnia's binary SBOM like any other.
 First release: the servers in the default VRF only; the relays in every VRF.
 
 - **`service dhcp-server`:**
-  - structure: shared networks, subnets, ranges, `exclude`, static mappings, `subnet-id`;
+  - structure: pools, subnets, ranges, `exclude`, static mappings, `subnet-id`;
   - all `option` leaves and client classes;
   - `listen-interface` / `listen-address`, `lease`, `authoritative`, `ignore-client-id`, `log-level`;
   - `disable` at every level.
 - **`service dhcpv6-server`:**
-  - structure: shared networks, subnets, address and prefix ranges, prefix delegation, static mappings, `subnet-id`, `lease-time`;
+  - structure: pools, subnets, address and prefix ranges, prefix delegation, static mappings, `subnet-id`, `lease-time`;
   - options, `global-parameters`, `preference`;
   - `listen-interface` and `interface`, `disable-route-autoinstall`, `log-level`, `disable`.
 - **Relays:** `service dhcp-relay` and `service dhcpv6-relay`, each with its `vrf <name>` list (implemented, §19).
@@ -238,7 +257,7 @@ service
 │   │   ├── hostname { value | substring value }
 │   │   ├── vendor-class-id { value | substring value }
 │   │   └── option                               <option-v4>
-│   └── shared-network-name <name>               list
+│   └── pool <name>                              list
 │       ├── authoritative, description, disable
 │       ├── option                               <option-v4>
 │       └── subnet <ipv4-prefix>                 list
@@ -259,7 +278,7 @@ service
 │   ├── log-level                                (default info)
 │   ├── preference                               0-255
 │   ├── global-parameters name-server <ipv6>     leaf-list
-│   └── shared-network-name <name>               list
+│   └── pool <name>                              list
 │       ├── description, disable, interface
 │       ├── option                               <option-v6>
 │       └── subnet <ipv6-prefix>                 list
@@ -315,7 +334,7 @@ Follows `kea-dhcp4.conf.j2` and `kea_parse_subnet` / `kea_parse_options`:
 | (always) | `hooks-libraries`: `libdhcp_lease_cmds.so` and `libdhcp_stat_cmds.so` |
 | (always) | `loggers`: `kea-dhcp4` to stdout (the journal), severity from `log-level` |
 | `client-class` | `client-classes`, test expressions built as `kea_build_client_class_test` does; disabled classes omitted |
-| `shared-network-name` | `shared-networks[] { name, authoritative, option-data, boot-file-name, next-server, subnet4[] }`; disabled networks and subnets omitted |
+| `pool` | `shared-networks[] { name, authoritative, option-data, boot-file-name, next-server, subnet4[] }`; disabled networks and subnets omitted |
 | `subnet` | `{ subnet, id, option-data, client-class, pools[], reservations[] }` |
 | `lease` | `valid-lifetime` and `max-valid-lifetime` |
 | `ignore-client-id` | `match-client-id false` |
@@ -357,7 +376,7 @@ subnet, which is the test VyOS's own `verify()` uses (`is_subnet_connected`).
 - An empty set with no `listen-address` means Kea is not started, with a
   warning. VyOS rejects that commit with "None of the configured subnets have
   an appropriate primary IP address…".
-- DHCPv6 is the same: `listen-interface`, else the shared-network and subnet
+- DHCPv6 is the same: `listen-interface`, else the pool and subnet
   `interface` leaves, else the interfaces with an address inside an enabled
   subnet.
 
@@ -391,7 +410,7 @@ It differs from §7.2 in these rows:
 |:--|:--|
 | (always) | `server-id { type EN, persist true }` with `data-directory <state-dir>/<vrf>`, so the DUID survives restarts and needs no interface at first start. This replaces the folksy-rs edit of the stock config |
 | `global-parameters name-server`, `preference` | global `option-data` `dns-servers`, `preference` |
-| `shared-network-name … interface`, `subnet … interface` | `interface` on the shared network or subnet; it must exist (§7.3) |
+| `pool … interface`, `subnet … interface` | `interface` on the shared network or subnet; it must exist (§7.3) |
 | `range` | `pools[] { pool "<prefix>" \| "start - stop", option-data }` |
 | `prefix-delegation prefix` | `pd-pools[] { prefix, prefix-len, delegated-len, excluded-prefix, excluded-prefix-len }` |
 | `lease-time` | `valid-lifetime`, `min-valid-lifetime`, `max-valid-lifetime` |
@@ -399,7 +418,7 @@ It differs from §7.2 in these rows:
 | `sip-server` | `sip-server-addr` for addresses, `sip-server-dns` for names |
 | `time-zone` | `new-posix-timezone` + `new-tzdb-timezone` |
 | PD configured and no `disable-route-autoinstall` | `libdhcp_run_script.so` calling `<kea-dir>/<vrf>/kea-notify`, a link to `/usr/lib/insomnia/kea-notify` (§7.5) |
-| subnet with no `interface`, in a shared network with none | `interface` set to the one interface of the VRF with an address in the subnet. **Deviation:** Kea 2.4 selects a subnet for a directly connected client only by `interface` and otherwise answers NoAddrsAvail; VyOS leaves that to the operator |
+| subnet with no `interface`, in a pool with none | `interface` set to the one interface of the VRF with an address in the subnet. **Deviation:** Kea 2.4 selects a subnet for a directly connected client only by `interface` and otherwise answers NoAddrsAvail; VyOS leaves that to the operator |
 
 Every option name in `kea6_options` passed `kea-dhcp6 -t`.
 
@@ -449,8 +468,8 @@ client class is skipped, not served to everyone.
 
 | Rule (VyOS `verify()`) | Action |
 |:--|:--|
-| no enabled shared network | empty render, Kea stopped |
-| shared network without a subnet | skip the network |
+| no enabled pool | empty render, Kea stopped |
+| pool without a subnet | skip the pool |
 | duplicate `subnet-id`; duplicate or overlapping subnet | skip the later subnet |
 | range outside its subnet, `stop` < `start`, overlapping ranges | skip the range |
 | `exclude` outside the subnet | ignore that address |
@@ -742,8 +761,8 @@ family's server backend and `…/relay/…` to the relay backend.
 
 | View | Source | Rendering |
 |:--|:--|:--|
-| leases | `lease4-get-all` / `lease6-get-all` (`lease_cmds`); pool = the shared network of the lease's `subnet-id` in the last loaded model | VyOS's columns. v4: IP Address, MAC address, State, Lease start, Lease expiration, Remaining, Pool, Hostname, Origin. v6: IPv6 address, MAC address, State, Last communication, Lease expiration, Remaining, Pool, Hostname, Type, DUID |
-| statistics | `stat-lease4-get` / `stat-lease6-get` (`stat_cmds`): per-subnet totals and assigned counts, summed per shared network | VyOS's columns Pool, Size, Leases, Available, Usage. **Deviation:** Size comes from Kea, so `exclude` addresses do not count. VyOS sums the configured ranges |
+| leases | `lease4-get-all` / `lease6-get-all` (`lease_cmds`); pool = the pool of the lease's `subnet-id` in the last loaded model | VyOS's columns. v4: IP Address, MAC address, State, Lease start, Lease expiration, Remaining, Pool, Hostname, Origin. v6: IPv6 address, MAC address, State, Last communication, Lease expiration, Remaining, Pool, Hostname, Type, DUID |
+| statistics | `stat-lease4-get` / `stat-lease6-get` (`stat_cmds`): per-subnet totals and assigned counts, summed per pool | VyOS's columns Pool, Size, Leases, Available, Usage. **Deviation:** Size comes from Kea, so `exclude` addresses do not count. VyOS sums the configured ranges |
 | static-mappings | the last loaded model | Pool, Subnet, Hostname, IP Address, MAC Address, DUID, Description |
 | relay statistics | the relay's control socket | received, forwarded and dropped (per reason), per interface |
 

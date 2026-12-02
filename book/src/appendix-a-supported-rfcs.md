@@ -36,7 +36,7 @@ numbers are given in parentheses.
 
 | RFC / Internet-Draft | Description |
 | --- | --- |
-| RFC 2131 | Dynamic Host Configuration Protocol — `service dhcp-server`: `shared-network-name`, `subnet`, `range`, `lease` and `static-mapping`. `authoritative` answers a request for an unknown address with a DHCPNAK; `option bootfile-server` sets the next-server address. |
+| RFC 2131 | Dynamic Host Configuration Protocol — `service dhcp-server`: `pool`, `subnet`, `range`, `lease` and `static-mapping`. `authoritative` answers a request for an unknown address with a DHCPNAK; `option bootfile-server` sets the next-server address. |
 | RFC 2132 | DHCP Options and BOOTP Vendor Extensions — the `option` leaves `client-prefix-length` (1), `time-offset` (2), `default-router` (3), `time-server` (4), `name-server` (6), `bootfile-size` (13), `domain-name` (15), `ip-forwarding` (19), `interface-mtu` (26), `ntp-server` (42), `wins-server` (44), `server-identifier` (54), `tftp-server-name` (66), `bootfile-name` (67), `smtp-server` (69) and `pop-server` (70); `vendor-option` in the vendor-specific information option (43); the client-class matches `hostname` (12) and `vendor-class-id` (60). |
 | RFC 1542 | Clarifications and Extensions for the Bootstrap Protocol — relay agent behaviour: `service dhcp-relay`, with the gateway address taken from the listen interface and `relay-options hop-count`. |
 | RFC 3046 | DHCP Relay Agent Information Option (82) — added by the relay with the listen interface's name as the circuit ID; `relay-options relay-agents-packets` for a request that already carries one; matched on the server by `client-class … relay-agent-information circuit-id` / `remote-id`. |

@@ -15,6 +15,11 @@
 //! served to every client.
 //!
 //! Deviations from VyOS, all deliberate:
+//! - the list of physical networks is `pool <name>`, not VyOS's
+//!   `shared-network-name <name>`: the word the show commands use
+//!   (`show dhcp server leases pool <name>`, VyOS's spelling too). It
+//!   still renders to a Kea shared network; Kea's own `pools` are the
+//!   `range`s of a subnet;
 //! - Kea never listens on `"*"` (DH8): with neither `listen-address`
 //!   nor `listen-interface`, the listen set is the interfaces of the
 //!   instance's VRF that carry an address inside an enabled subnet;
@@ -77,12 +82,18 @@ pub struct Server4 {
     pub listen_interface: Vec<Flex>,
     pub log_level: Option<Flex>,
     pub client_class: Vec<ClientClass>,
-    pub shared_network_name: Vec<SharedNetwork4>,
+    /// `pool <name>`: the subnets of one physical network, a shared
+    /// network to Kea. The alias is VyOS's name for it, which a zebra-rs
+    /// from before the rename still sends: without it an insomnia newer
+    /// than its zebra-rs would read the tree as having no pool and stop
+    /// serving.
+    #[serde(alias = "shared-network-name")]
+    pub pool: Vec<SharedNetwork4>,
 }
 
 impl Server4 {
     pub fn is_empty(&self) -> bool {
-        self.shared_network_name.is_empty()
+        self.pool.is_empty()
             && self.client_class.is_empty()
             && self.listen_address.is_empty()
             && self.listen_interface.is_empty()
@@ -542,18 +553,18 @@ pub fn render(server: &Server4, ctx: &Context) -> Render {
     }
     let class_ok = |name: &Flex| usable.contains(&name.to_string());
 
-    // Shared networks.
+    // Pools: one Kea shared network each.
     let mut networks: Vec<Value> = Vec::new();
     let mut ids = BTreeSet::new();
     let mut nets: Vec<Net4> = Vec::new();
-    for network in &server.shared_network_name {
+    for network in &server.pool {
         let Some(name) = network.name.as_ref().map(Flex::to_string) else {
             continue;
         };
         if network.disable {
             continue;
         }
-        let nscope = format!("{scope} shared-network-name {name}");
+        let nscope = format!("{scope} pool {name}");
         if network.subnet.is_empty() {
             warnings.push(format!("{nscope} skipped: no subnet"));
             continue;
@@ -997,6 +1008,21 @@ mod tests {
         render(&tree.default, &context("default", links))
     }
 
+    /// A zebra-rs from before the rename sends VyOS's key. It must read
+    /// as the same tree, in the global table and in a VRF, not as a
+    /// tree with no pool.
+    #[test]
+    fn the_old_shared_network_name_key_is_still_read() {
+        for key in ["pool", "shared-network-name"] {
+            let json = format!(
+                r#"{{"{key}": [{{"name":"LAN"}}],"vrf": [{{"name":"red","{key}": [{{"name":"A"}},{{"name":"B"}}]}}]}}"#
+            );
+            let tree: Server4Tree = serde_json::from_str(&json).unwrap();
+            assert_eq!(tree.default.pool.len(), 1, "{key}");
+            assert_eq!(tree.vrf[0].server.pool.len(), 2, "{key}");
+        }
+    }
+
     #[test]
     fn slicing() {
         let a = |s: &str| u32::from(s.parse::<Ipv4Addr>().unwrap());
@@ -1062,7 +1088,7 @@ mod tests {
                 {"name":"OFF","disable":null,"hostname":{"value":"x"}}
             ],
             "log-level": "debug",
-            "shared-network-name": [
+            "pool": [
                 {"name":"LAN","authoritative":null,
                  "option":{"name-server": ["192.0.2.53","192.0.2.54"],"domain-name":"example.com"},
                  "subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"lease":3600,
@@ -1257,7 +1283,7 @@ mod tests {
                 {"name":"BADHEX","hostname":{"value":"0xZZ"}},
                 {"name":"OFF","disable":null,"hostname":{"value":"x"}}
             ],
-            "shared-network-name": [
+            "pool": [
                 {"name":"NOSUB"},
                 {"name":"LAN","subnet": [
                     {"prefix":"10.1.0.0/24","subnet-id":1,
@@ -1286,7 +1312,7 @@ mod tests {
         }"#;
         let r = render_str(json, &links);
         let s = "service dhcp-server";
-        let n = "service dhcp-server shared-network-name LAN";
+        let n = "service dhcp-server pool LAN";
         assert_eq!(
             r.warnings,
             [
@@ -1294,7 +1320,7 @@ mod tests {
                 format!(
                     "{s} client-class BADHEX skipped: hostname value 0xZZ is not text or 0x-prefixed hex"
                 ),
-                format!("{s} shared-network-name NOSUB skipped: no subnet"),
+                format!("{s} pool NOSUB skipped: no subnet"),
                 format!(
                     "{n} subnet 10.1.0.0/24: exclude 10.7.0.1 is not inside the subnet; ignored"
                 ),
@@ -1345,7 +1371,7 @@ mod tests {
             link(5, "red", Some("vrf"), &[]),
             link_in(6, "lanred", 5, &["10.1.0.1/24"]),
         ]);
-        let base = r#""shared-network-name": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]"#;
+        let base = r#""pool": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]"#;
         let ifc = |r: &Render| {
             let v: Value = serde_json::from_str(&r.text).unwrap();
             let ifc = &v["Dhcp4"]["interfaces-config"];
@@ -1415,7 +1441,7 @@ mod tests {
     fn missing_vrf() {
         let links = snapshot(&[link(2, "lan1", None, &["10.1.0.1/24"])]);
         let tree: Server4Tree = serde_json::from_str(
-            r#"{"shared-network-name": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]}"#,
+            r#"{"pool": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]}"#,
         )
         .unwrap();
         let r = render(&tree.default, &context("blue", &links));
@@ -1432,7 +1458,7 @@ mod tests {
     fn disabled_and_empty() {
         let links = snapshot(&[link(2, "lan1", None, &["10.1.0.1/24"])]);
         let r = render_str(
-            r#"{"disable":null,"shared-network-name": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]}"#,
+            r#"{"disable":null,"pool": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]}"#,
             &links,
         );
         assert!(!r.serving);

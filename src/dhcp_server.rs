@@ -17,7 +17,7 @@
 //! Show views (`show dhcp[v6] server leases|statistics|static-mappings
 //! [vrf <name>] [pool <name>]`) read leases and statistics from the
 //! instance's control socket (`lease_cmds`, `stat_cmds`) and map subnet
-//! ids to shared networks with the last configuration Kea accepted.
+//! ids to pools with the last configuration Kea accepted.
 //! When Kea refused the latest one, every view starts with Kea's
 //! reason.
 
@@ -86,9 +86,9 @@ pub struct Render {
 /// What the show views need from a configuration Kea accepted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Instance {
-    /// Shared network names, in configuration order.
+    /// Pool names, in configuration order.
     pub pools: Vec<String>,
-    /// subnet-id → (shared network, subnet prefix).
+    /// subnet-id → (pool, subnet prefix).
     pub subnets: BTreeMap<u32, (String, String)>,
     pub mappings: Vec<Mapping>,
 }
@@ -551,12 +551,12 @@ async fn apply(
                         tracing::info!("{name}: config-reload: idle (nothing to serve)")
                     }
                     Applied::Loaded => tracing::info!(
-                        "{name}: config-reload: {} shared networks, {} subnets, interfaces [{interfaces}]",
+                        "{name}: config-reload: {} pools, {} subnets, interfaces [{interfaces}]",
                         render.instance.pools.len(),
                         render.instance.subnets.len()
                     ),
                     Applied::Started => tracing::info!(
-                        "{name}: started: {} shared networks, {} subnets, interfaces [{interfaces}]",
+                        "{name}: started: {} pools, {} subnets, interfaces [{interfaces}]",
                         render.instance.pools.len(),
                         render.instance.subnets.len()
                     ),
@@ -725,7 +725,7 @@ async fn show(kea: &Kea, state: &State, order: &ShowOrder, json: bool) -> String
             format!("DHCP{v} server is disabled{in_vrf}\n")
         } else {
             format!(
-                "DHCP{v} server is not serving{in_vrf}: no valid shared network, or no interface to listen on\n"
+                "DHCP{v} server is not serving{in_vrf}: no valid pool, or no interface to listen on\n"
             )
         };
     }
@@ -953,7 +953,7 @@ fn stat_number(v: &Value) -> u128 {
         .unwrap_or(0)
 }
 
-/// Per shared network: (size, leases), summed over its subnets from
+/// Per pool: (size, leases), summed over its subnets from
 /// `stat-lease{4,6}-get`. Size is Kea's count of addresses (and, for
 /// DHCPv6, delegated prefixes) in the pools; leases are those assigned.
 pub fn pool_stats(reply: &Value, loaded: &Instance) -> BTreeMap<String, (u128, u128)> {

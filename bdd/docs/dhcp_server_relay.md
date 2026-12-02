@@ -19,13 +19,13 @@ relays DHCPv6 to ff02::1:2 on wan1.
 - r1.conf: the LAN and WAN addresses; `service dhcp-relay` lan1, lan2 →
   wan1, server 192.0.2.2; `service dhcpv6-relay` lan1, lan2 → wan1
   address ff02::1:2, with the Interface-ID option.
-- r2.conf: wan1's addresses; shared network SITE with 10.1.0.0/24 (range
+- r2.conf: wan1's addresses; pool SITE with 10.1.0.0/24 (range
   .50–.59 for class CIRCUIT1, circuit-id lan1) and 10.2.0.0/24 (.100–.199);
-  shared networks LAN1 (2001:db8:1::/64) and LAN2 (2001:db8:2::/64). A
-  shared network is one link to Kea: giaddr or link-address picks the
-  network, then any of its subnets may serve. SITE's 10.1.0.0/24 has only
+  pools LAN1 (2001:db8:1::/64) and LAN2 (2001:db8:2::/64). A
+  pool is one link, a shared network to Kea: giaddr or link-address picks
+  the pool, then any of its subnets may serve. SITE's 10.1.0.0/24 has only
   the class range, so c2 (no circuit-id lan1) can only get 10.2.0.0/24;
-  the DHCPv6 subnets have plain ranges and so need a network each.
+  the DHCPv6 subnets have plain ranges and so need a pool each.
 
 ## Test Scenarios
 

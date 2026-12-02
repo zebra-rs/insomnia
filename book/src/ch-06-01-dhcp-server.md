@@ -11,40 +11,42 @@ One LAN, one range, a default router and a DNS server:
 
 ```console
 set interface lan1 ipv4 address 10.1.0.1/24
-set service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 subnet-id 1
-set service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 option default-router 10.1.0.1
-set service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 option name-server 192.0.2.53
-set service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 range 0 start 10.1.0.100
-set service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 range 0 stop 10.1.0.199
+set service dhcp-server pool LAN subnet 10.1.0.0/24 subnet-id 1
+set service dhcp-server pool LAN subnet 10.1.0.0/24 option default-router 10.1.0.1
+set service dhcp-server pool LAN subnet 10.1.0.0/24 option name-server 192.0.2.53
+set service dhcp-server pool LAN subnet 10.1.0.0/24 range 0 start 10.1.0.100
+set service dhcp-server pool LAN subnet 10.1.0.0/24 range 0 stop 10.1.0.199
 commit
 ```
 
 insomnia's log confirms what Kea is now serving:
 
 ```
-kea-dhcp4 default: started: 1 shared networks, 1 subnets, interfaces [lan1]
+kea-dhcp4 default: started: 1 pools, 1 subnets, interfaces [lan1]
 ```
 
 `lan1` is in the list because it carries an address inside the subnet;
 nothing in the configuration names it. [Where the server
 listens](#where-the-server-listens) explains the rule.
 
-## Shared networks and subnets
+## Pools and subnets
 
-A **shared network** is one physical network: a LAN, or a group of
-subnets that share a wire. Its name is yours to choose, and it is the
-*pool* the show commands report on. A shared network holds one or more
-**subnets**.
+A **pool** is one physical network: a LAN, or a group of subnets that
+share a wire. Its name is yours to choose, and the show commands report
+by it. A pool holds one or more **subnets**.
+
+VyOS calls a pool `shared-network-name`, and Kea calls it a shared
+network. What Kea calls pools are the `range`s of a subnet here.
 
 Every subnet needs a `subnet-id`: a number, unique across the server,
 that Kea writes into its lease file. Keep it stable. Renumbering a
 subnet's id detaches the leases already granted from it.
 
-| Leaf (under `shared-network-name <name>`) | Meaning |
+| Leaf (under `pool <name>`) | Meaning |
 |---|---|
 | `authoritative` | Answer a request for an address this network does not know with a NAK, so a client that moved here asks again at once |
 | `description` | Free text |
-| `disable` | Stop serving this shared network |
+| `disable` | Stop serving this pool |
 | `option …` | Options for every subnet in it |
 
 | Leaf (under `subnet <prefix>`) | Meaning |
@@ -56,7 +58,7 @@ subnet's id detaches the leases already granted from it.
 | `static-mapping <name>` | A fixed address for one client |
 | `client-class <name>` | Serve this subnet only to clients in the class |
 | `ignore-client-id` | Identify clients by MAC address only, ignoring the client identifier |
-| `option …` | Options for this subnet, overriding the shared network's |
+| `option …` | Options for this subnet, overriding the pool's |
 | `description`, `disable` | As above |
 
 A range may carry its own `client-class` and `option` leaves too.
@@ -67,7 +69,7 @@ A range may carry its own `client-class` and `option` leaves too.
 
 ## Options
 
-`option` exists at four levels: shared network, subnet, range and static
+`option` exists at four levels: pool, subnet, range and static
 mapping. The most specific one wins. The leaves are VyOS's.
 
 | Leaf | DHCP option |
@@ -110,9 +112,9 @@ A static mapping reserves an address for one client, identified by its
 MAC address or by its DUID (one of the two, not both):
 
 ```console
-set service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 static-mapping printer mac 02:00:00:00:00:01
-set service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 static-mapping printer ip-address 10.1.0.10
-set service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 static-mapping printer description lobby
+set service dhcp-server pool LAN subnet 10.1.0.0/24 static-mapping printer mac 02:00:00:00:00:01
+set service dhcp-server pool LAN subnet 10.1.0.0/24 static-mapping printer ip-address 10.1.0.10
+set service dhcp-server pool LAN subnet 10.1.0.0/24 static-mapping printer description lobby
 ```
 
 The address must lie inside the subnet. It does not have to be inside a
@@ -126,9 +128,9 @@ subnet can then be reserved for the class.
 
 ```console
 set service dhcp-server client-class VOIP vendor-class-id value voip
-set service dhcp-server shared-network-name LAN2 subnet 10.2.0.0/24 range voip start 10.2.0.50
-set service dhcp-server shared-network-name LAN2 subnet 10.2.0.0/24 range voip stop 10.2.0.59
-set service dhcp-server shared-network-name LAN2 subnet 10.2.0.0/24 range voip client-class VOIP
+set service dhcp-server pool LAN2 subnet 10.2.0.0/24 range voip start 10.2.0.50
+set service dhcp-server pool LAN2 subnet 10.2.0.0/24 range voip stop 10.2.0.59
+set service dhcp-server pool LAN2 subnet 10.2.0.0/24 range voip client-class VOIP
 ```
 
 Phones that send the vendor class `voip` get an address from
@@ -202,6 +204,8 @@ served.
 
 ## Differences from VyOS
 
+- `pool <name>` is VyOS's `shared-network-name <name>`. Everything below
+  it keeps VyOS's names.
 - Kea is reloaded in place on a commit, never restarted (see
   [How insomnia Drives Kea and the Relay
   Agent](ch-06-05-kea-and-insomnia.md)).

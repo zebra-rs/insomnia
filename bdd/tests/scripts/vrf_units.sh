@@ -151,9 +151,9 @@ cat >"$LOGS/red.conf" <<'EOF'
 set vrf red
 set interface lanred vrf red
 set interface lanred ipv4 address 10.1.0.1/24
-set service dhcp-server vrf red shared-network-name T subnet 10.1.0.0/24 subnet-id 1
-set service dhcp-server vrf red shared-network-name T subnet 10.1.0.0/24 range 0 start 10.1.0.100
-set service dhcp-server vrf red shared-network-name T subnet 10.1.0.0/24 range 0 stop 10.1.0.149
+set service dhcp-server vrf red pool T subnet 10.1.0.0/24 subnet-id 1
+set service dhcp-server vrf red pool T subnet 10.1.0.0/24 range 0 start 10.1.0.100
+set service dhcp-server vrf red pool T subnet 10.1.0.0/24 range 0 stop 10.1.0.149
 set vrrp vrf red group G interface lanred
 set vrrp vrf red group G vrid 10
 set vrrp vrf red group G address 10.1.0.254/24
@@ -183,7 +183,7 @@ check "show process says stopped, held" matches "^kea-dhcp4@red +red +stopped +h
     show "show process kea-dhcp4@red"
 check "restart process is refused while held" contains "was stopped by an operator" \
     show "restart process kea-dhcp4@red"
-vty apply -c "set service dhcp-server vrf red shared-network-name T subnet 10.1.0.0/24 lease 600" >/dev/null
+vty apply -c "set service dhcp-server vrf red pool T subnet 10.1.0.0/24 lease 600" >/dev/null
 sleep 2
 check "a commit keeps a held instance down" sh -c '! systemctl is-active --quiet insomnia-kea-dhcp4@red.service'
 check "start process brings it back" contains "Started kea-dhcp4@red" show "start process kea-dhcp4@red"
