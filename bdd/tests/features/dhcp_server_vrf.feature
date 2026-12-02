@@ -8,7 +8,7 @@ Feature: DHCP servers per VRF with overlapping tenants (service dhcp-server vrf,
   configuration per family per VRF from that VRF's interfaces only, so two
   tenants can serve the same subnet. `red` and `blue` both serve
   10.1.0.0/24 and 2001:db8:1::/64 on interfaces with the same addresses,
-  from disjoint pools, so the address a client gets proves which instance
+  from disjoint ranges, so the address a client gets proves which instance
   answered. The default VRF serves its own LAN.
 
       c1 (c0) ── lanred  10.1.0.1  (red)     ─┐
@@ -48,12 +48,12 @@ Feature: DHCP servers per VRF with overlapping tenants (service dhcp-server vrf,
     And I execute "tests/scripts/dhcp_node.sh dhcp_server_vrf_r1 kea-vrf blue" in namespace "r1"
     Then log "kea6-blue" in namespace "r1" should eventually contain "DHCP6_STARTED"
     When I apply config "r1.conf" to namespace "r1"
-    Then insomnia log in namespace "r1" should eventually contain "kea-dhcp4 red: config-reload: 1 pools, 1 subnets, interfaces [lanred]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp4 blue: config-reload: 1 pools, 1 subnets, interfaces [lanblue]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp4 default: config-reload: 1 pools, 1 subnets, interfaces [lan9]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 red: config-reload: 1 pools, 1 subnets, interfaces [lanred]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 blue: config-reload: 1 pools, 1 subnets, interfaces [lanblue]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 default: config-reload: 1 pools, 1 subnets, interfaces [lan9]"
+    Then insomnia log in namespace "r1" should eventually contain "kea-dhcp4 red: config-reload: 1 pools, interfaces [lanred]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp4 blue: config-reload: 1 pools, interfaces [lanblue]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp4 default: config-reload: 1 pools, interfaces [lan9]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 red: config-reload: 1 pools, interfaces [lanred]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 blue: config-reload: 1 pools, interfaces [lanblue]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 default: config-reload: 1 pools, interfaces [lan9]"
 
   Scenario: Each tenant's client gets its lease from its own instance
     Given the test topology exists

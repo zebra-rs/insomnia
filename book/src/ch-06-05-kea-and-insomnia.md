@@ -146,15 +146,15 @@ insomnia's to manage.
 ## What insomnia logs
 
 ```
-kea-dhcp4 default: started: 2 pools, 2 subnets, interfaces [lan1 lan2]
-kea-dhcp4 default: config-reload: 2 pools, 2 subnets, interfaces [lan1 lan2]
+kea-dhcp4 default: started: 2 pools, interfaces [lan1 lan2]
+kea-dhcp4 default: config-reload: 2 pools, interfaces [lan1 lan2]
 kea-dhcp4 default: configuration unchanged
 kea-dhcp4 default: stopped (nothing to serve)
 kea-dhcp4 default: stopped by an operator (stop process); configuration written, not loaded
 dhcp-relay: relay agent loaded 2 DHCPv4 and 1 DHCPv6 listen interfaces
 dhcp-relay: relay configuration unchanged
 dhcp-relay: relay agent stopped (no configuration)
-dhcp-server: service dhcp-server pool LAN subnet 10.1.0.0/24 range bad skipped: not inside the subnet
+dhcp-server: service dhcp-server pool LAN range bad skipped: not inside the subnet
 ```
 
 One line per instance and commit says what is being served. Everything

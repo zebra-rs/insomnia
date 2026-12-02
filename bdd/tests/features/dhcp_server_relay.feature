@@ -23,13 +23,12 @@ Feature: Our relay in front of our server (service dhcp-relay → service dhcp-s
   - r1.conf: the LAN and WAN addresses; `service dhcp-relay` lan1, lan2 →
     wan1, server 192.0.2.2; `service dhcpv6-relay` lan1, lan2 → wan1
     address ff02::1:2, with the Interface-ID option.
-  - r2.conf: wan1's addresses; pool SITE with 10.1.0.0/24 (range
-    .50–.59 for class CIRCUIT1, circuit-id lan1) and 10.2.0.0/24 (.100–.199);
-    pools LAN1 (2001:db8:1::/64) and LAN2 (2001:db8:2::/64). A
-    pool is one link, a shared network to Kea: giaddr or link-address picks
-    the pool, then any of its subnets may serve. SITE's 10.1.0.0/24 has only
-    the class range, so c2 (no circuit-id lan1) can only get 10.2.0.0/24;
-    the DHCPv6 subnets have plain ranges and so need a pool each.
+  - r2.conf: wan1's addresses; DHCPv4 pools LAN1 (10.1.0.0/24, range
+    .50–.59 for class CIRCUIT1, circuit-id lan1) and LAN2 (10.2.0.0/24,
+    .100–.199); DHCPv6 pools LAN1 (2001:db8:1::/64) and LAN2
+    (2001:db8:2::/64). A pool is one subnet: giaddr or link-address picks
+    the pool. LAN1 has only the class range, so only a client behind
+    circuit-id lan1 gets an address from it.
 
   Scenario: Setup the relay and the server
     Given a clean test environment
@@ -49,8 +48,8 @@ Feature: Our relay in front of our server (service dhcp-relay → service dhcp-s
     And show command "show interface" in namespace "r2" should eventually contain "wan1"
     When I apply config "r2.conf" to namespace "r2"
     And I add route "10.0.0.0/8" via "192.0.2.1" in namespace "r2"
-    Then insomnia log in namespace "r2" should eventually contain "kea-dhcp4 default: config-reload: 1 pools, 2 subnets, interfaces [wan1/192.0.2.2]"
-    And insomnia log in namespace "r2" should eventually contain "kea-dhcp6 default: config-reload: 2 pools, 2 subnets, interfaces [wan1]"
+    Then insomnia log in namespace "r2" should eventually contain "kea-dhcp4 default: config-reload: 2 pools, interfaces [wan1/192.0.2.2]"
+    And insomnia log in namespace "r2" should eventually contain "kea-dhcp6 default: config-reload: 2 pools, interfaces [wan1]"
     When I apply config "r1.conf" to namespace "r1"
     Then insomnia log in namespace "r1" should eventually contain "relay agent loaded 2 DHCPv4 and 2 DHCPv6"
 
@@ -69,7 +68,8 @@ Feature: Our relay in front of our server (service dhcp-relay → service dhcp-s
     Given the test topology exists
     Then show command "show dhcp relay statistics" in namespace "r1" should contain "lan1"
     And show command "show dhcpv6 relay statistics" in namespace "r1" should contain "lan2"
-    And show command "show dhcp server statistics" in namespace "r2" should contain "SITE  110   2       108        2%"
+    And show command "show dhcp server statistics" in namespace "r2" should contain "LAN1  10    1       9          10%"
+    And show command "show dhcp server statistics" in namespace "r2" should contain "LAN2  100   1       99         1%"
     And show command "show dhcp server leases" in namespace "r2" should contain "10.1.0.5"
     And show command "show dhcp server leases" in namespace "r2" should contain "10.2.0.1"
     And show command "show dhcpv6 server leases" in namespace "r2" should contain "2001:db8:2::1"

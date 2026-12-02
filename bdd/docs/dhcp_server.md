@@ -23,12 +23,13 @@ Requires Kea (kea-dhcp4-server, or `make stage KEA_PREFIX=…`) and dhcpcd.
 
 ## Config Files
 
-- bad-range.conf: a range outside its subnet, for the skip scenario.
-- r1.conf: the three interface addresses; pool LAN with
+- bad-range.conf: a range outside its pool's subnet, for the skip
+  scenario.
+- r1.conf: the three interface addresses; pool LAN with subnet
   10.1.0.0/24 (range .100–.199 minus `exclude 10.1.0.100`, options
   default-router, name-server, domain-name, ntp-server and a
   static-route sent as raw option 121, a static mapping `printer` for
-  02:00:00:00:00:01 → 10.1.0.10); pool LAN2 with 10.2.0.0/24
+  02:00:00:00:00:01 → 10.1.0.10); pool LAN2 with subnet 10.2.0.0/24
   (range .50–.59 for client class VOIP, matched on vendor-class-id
   `voip`, and range .100–.199 for everyone else).
 
@@ -37,7 +38,7 @@ Requires Kea (kea-dhcp4-server, or `make stage KEA_PREFIX=…`) and dhcpcd.
 | Scenario | Result |
 |----------|--------|
 | Setup the server | |
-| The static mapping, with every option of its subnet and pool | |
+| The static mapping, with every option of its pool | |
 | A new client gets the first address of the range, past the excluded one | |
 | A client class selects its own range | |
 | Kea does not listen on an interface without a subnet | |

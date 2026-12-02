@@ -7,7 +7,7 @@ The whole chain in VRFs: r1 relays each tenant with
 serves each tenant with `service dhcp-server vrf <name>` /
 `service dhcpv6-server vrf <name>`. Both tenants use the same addresses on
 every link, each on its own pair of interfaces between the routers, and
-r2's two instances serve the same subnets from disjoint pools.
+r2's two instances serve the same subnets from disjoint ranges.
 
 r2's instances listen only for relayed traffic: `listen-address
 192.0.2.2` in each VRF (two UDP sockets on the same address and port,

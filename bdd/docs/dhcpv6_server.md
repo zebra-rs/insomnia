@@ -24,8 +24,8 @@ pinned, so its DUID matches the static mapping. Requires Kea
 
 - r1.conf: the interface addresses; global name-server; pool
   LAN (2001:db8:1::/64, range ::100–::1ff, domain-search, static mapping
-  `c1` for DUID 00:03:00:01:02:00:00:00:00:01 → 2001:db8:1::10); shared
-  network PD (2001:db8:2::/64, range ::100–::1ff, prefix-delegation
+  `c1` for DUID 00:03:00:01:02:00:00:00:00:01 → 2001:db8:1::10); pool
+  PD (2001:db8:2::/64, range ::100–::1ff, prefix-delegation
   2001:db8:8000::/48 in /56s, lease-time 20 s).
 
 ## Test Scenarios

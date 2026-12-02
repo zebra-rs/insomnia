@@ -8,9 +8,10 @@ same service inside that VRF.
 set vrf red
 set interface lanred vrf red
 set interface lanred ipv4 address 10.1.0.1/24
-set service dhcp-server vrf red pool TENANT subnet 10.1.0.0/24 subnet-id 1
-set service dhcp-server vrf red pool TENANT subnet 10.1.0.0/24 range 0 start 10.1.0.100
-set service dhcp-server vrf red pool TENANT subnet 10.1.0.0/24 range 0 stop 10.1.0.149
+set service dhcp-server vrf red pool TENANT subnet 10.1.0.0/24
+set service dhcp-server vrf red pool TENANT subnet-id 1
+set service dhcp-server vrf red pool TENANT range 0 start 10.1.0.100
+set service dhcp-server vrf red pool TENANT range 0 stop 10.1.0.149
 commit
 ```
 

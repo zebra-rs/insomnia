@@ -15,11 +15,19 @@
 //! served to every client.
 //!
 //! Deviations from VyOS, all deliberate:
-//! - the list of physical networks is `pool <name>`, not VyOS's
+//! - the list of networks is `pool <name>`, not VyOS's
 //!   `shared-network-name <name>`: the word the show commands use
-//!   (`show dhcp server leases pool <name>`, VyOS's spelling too). It
-//!   still renders to a Kea shared network; Kea's own `pools` are the
-//!   `range`s of a subnet;
+//!   (`show dhcp server leases pool <name>`, VyOS's spelling too);
+//! - a pool is one subnet. VyOS has a `subnet <prefix>` list under the
+//!   shared network; here `subnet <prefix>` is a leaf of the pool, and
+//!   what VyOS has under a subnet (`subnet-id`, `range`,
+//!   `static-mapping`, `exclude`, `lease`, …) is under the pool, with
+//!   the `option`, `description` and `disable` of the two levels as
+//!   one. Several subnets on one link cannot be configured. A pool
+//!   still renders to a Kea shared network, holding its one subnet:
+//!   the pool's name and `authoritative` are on the network,
+//!   everything else on the subnet. Kea's own `pools` are the pool's
+//!   `range`s;
 //! - Kea never listens on `"*"` (DH8): with neither `listen-address`
 //!   nor `listen-interface`, the listen set is the interfaces of the
 //!   instance's VRF that carry an address inside an enabled subnet;
@@ -45,7 +53,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::dhcp_server::{Context, Instance, Mapping, Net4, Render, client_class_test, loggers};
+use crate::dhcp_server::{
+    Context, Instance, Mapping, Net4, Render, client_class_test, de_subnet, loggers,
+};
 use crate::json::{Flex, de_flex_vec, de_presence};
 
 /// VyOS's `lease` default.
@@ -82,13 +92,13 @@ pub struct Server4 {
     pub listen_interface: Vec<Flex>,
     pub log_level: Option<Flex>,
     pub client_class: Vec<ClientClass>,
-    /// `pool <name>`: the subnets of one physical network, a shared
-    /// network to Kea. The alias is VyOS's name for it, which a zebra-rs
-    /// from before the rename still sends: without it an insomnia newer
-    /// than its zebra-rs would read the tree as having no pool and stop
-    /// serving.
+    /// `pool <name>`. The alias is VyOS's name for the list, which a
+    /// zebra-rs from before the rename still sends. Its tree has the
+    /// subnets as a list too, so it is refused ([`de_subnet`]) and Kea
+    /// keeps its configuration; without the alias the tree would read
+    /// as having no pool, and insomnia would stop serving.
     #[serde(alias = "shared-network-name")]
-    pub pool: Vec<SharedNetwork4>,
+    pub pool: Vec<Pool4>,
 }
 
 impl Server4 {
@@ -125,25 +135,16 @@ pub struct ClassMatch {
     pub value: Option<Flex>,
 }
 
+/// `pool <name>`: one subnet with its ranges and static mappings.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "kebab-case", default)]
-pub struct SharedNetwork4 {
+pub struct Pool4 {
     pub name: Option<Flex>,
+    #[serde(deserialize_with = "de_subnet")]
+    pub subnet: Option<String>,
+    pub subnet_id: Option<Flex>,
     #[serde(deserialize_with = "de_presence")]
     pub authoritative: bool,
-    pub description: Option<Flex>,
-    #[serde(deserialize_with = "de_presence")]
-    pub disable: bool,
-    pub option: Option<Options4>,
-    pub subnet: Vec<Subnet4>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "kebab-case", default)]
-pub struct Subnet4 {
-    pub prefix: Option<Flex>,
-    pub subnet_id: Option<Flex>,
-    pub option: Option<Options4>,
     pub client_class: Option<Flex>,
     pub description: Option<Flex>,
     #[serde(deserialize_with = "de_presence")]
@@ -153,6 +154,7 @@ pub struct Subnet4 {
     #[serde(deserialize_with = "de_presence")]
     pub ignore_client_id: bool,
     pub lease: Option<Flex>,
+    pub option: Option<Options4>,
     pub range: Vec<Range4>,
     pub static_mapping: Vec<StaticMapping4>,
 }
@@ -553,74 +555,49 @@ pub fn render(server: &Server4, ctx: &Context) -> Render {
     }
     let class_ok = |name: &Flex| usable.contains(&name.to_string());
 
-    // Pools: one Kea shared network each.
+    // Pools: one Kea shared network each, holding the pool's subnet.
     let mut networks: Vec<Value> = Vec::new();
     let mut ids = BTreeSet::new();
     let mut nets: Vec<Net4> = Vec::new();
-    for network in &server.pool {
-        let Some(name) = network.name.as_ref().map(Flex::to_string) else {
+    for pool in &server.pool {
+        let Some(name) = pool.name.as_ref().map(Flex::to_string) else {
             continue;
         };
-        if network.disable {
+        if pool.disable {
             continue;
         }
-        let nscope = format!("{scope} pool {name}");
-        if network.subnet.is_empty() {
-            warnings.push(format!("{nscope} skipped: no subnet"));
+        let pscope = format!("{scope} pool {name}");
+        let Some((net, id, subnet, mappings)) =
+            render_pool(pool, &pscope, ctx, &class_ok, &mut warnings)
+        else {
+            continue;
+        };
+        if !ids.insert(id) {
+            warnings.push(format!(
+                "{pscope} skipped: subnet-id {id} is used by another pool"
+            ));
             continue;
         }
-        let mut subnets: Vec<Value> = Vec::new();
-        for subnet in &network.subnet {
-            if subnet.disable {
-                continue;
-            }
-            let prefix = subnet
-                .prefix
-                .as_ref()
-                .map(Flex::to_string)
-                .unwrap_or_default();
-            let sscope = format!("{nscope} subnet {prefix}");
-            match render_subnet(subnet, &prefix, &sscope, ctx, &class_ok, &mut warnings) {
-                Some((net, id, value, mappings)) => {
-                    if !ids.insert(id) {
-                        warnings.push(format!(
-                            "{sscope} skipped: subnet-id {id} is used by another subnet"
-                        ));
-                        continue;
-                    }
-                    if let Some(other) = nets.iter().find(|n| n.overlaps(&net)) {
-                        warnings.push(format!(
-                            "{sscope} skipped: overlaps subnet {}",
-                            other.to_prefix()
-                        ));
-                        ids.remove(&id);
-                        continue;
-                    }
-                    nets.push(net);
-                    instance.subnets.insert(id, (name.clone(), net.to_prefix()));
-                    instance.mappings.extend(mappings.into_iter().map(|mut m| {
-                        m.pool = name.clone();
-                        m
-                    }));
-                    subnets.push(value);
-                }
-                None => continue,
-            }
-        }
-        if subnets.is_empty() {
+        if let Some(other) = nets.iter().find(|n| n.overlaps(&net)) {
+            warnings.push(format!(
+                "{pscope} skipped: subnet {} overlaps subnet {}{}",
+                net.to_prefix(),
+                other.to_prefix(),
+                instance.pool_of(&other.to_prefix())
+            ));
+            ids.remove(&id);
             continue;
         }
+        nets.push(net);
+        instance.subnets.insert(id, (name.clone(), net.to_prefix()));
+        instance.mappings.extend(mappings.into_iter().map(|mut m| {
+            m.pool = name.clone();
+            m
+        }));
         let mut obj = serde_json::Map::new();
         obj.insert("name".into(), Value::String(name.clone()));
-        obj.insert("authoritative".into(), Value::Bool(network.authoritative));
-        obj.insert("subnet4".into(), Value::Array(subnets));
-        add_options(
-            &mut obj,
-            network.option.as_ref(),
-            ctx,
-            &nscope,
-            &mut warnings,
-        );
+        obj.insert("authoritative".into(), Value::Bool(pool.authoritative));
+        obj.insert("subnet4".into(), Value::Array(vec![subnet]));
         networks.push(Value::Object(obj));
         instance.pools.push(name);
     }
@@ -704,48 +681,54 @@ pub fn render(server: &Server4, ctx: &Context) -> Render {
     }
 }
 
+/// `(net, id, subnet4 entry, mappings)`.
 type Rendered = (Net4, u32, Value, Vec<Mapping>);
 
-fn render_subnet(
-    subnet: &Subnet4,
-    prefix: &str,
-    sscope: &str,
+/// One pool → its `subnet4` entry, or nothing with the warning that
+/// says why.
+fn render_pool(
+    pool: &Pool4,
+    pscope: &str,
     ctx: &Context,
     class_ok: &dyn Fn(&Flex) -> bool,
     warnings: &mut Vec<String>,
 ) -> Option<Rendered> {
+    let Some(prefix) = &pool.subnet else {
+        warnings.push(format!("{pscope} skipped: no subnet"));
+        return None;
+    };
     let Some(net) = Net4::parse(prefix) else {
         warnings.push(format!(
-            "{sscope} skipped: not a network prefix (host bits set?)"
+            "{pscope} skipped: subnet {prefix} is not a network prefix (host bits set?)"
         ));
         return None;
     };
-    let Some(id) = subnet
+    let Some(id) = pool
         .subnet_id
         .as_ref()
         .and_then(|v| v.to_string().parse::<u32>().ok())
     else {
-        warnings.push(format!("{sscope} skipped: no subnet-id"));
+        warnings.push(format!("{pscope} skipped: no subnet-id"));
         return None;
     };
-    if let Some(class) = &subnet.client_class
+    if let Some(class) = &pool.client_class
         && !class_ok(class)
     {
         warnings.push(format!(
-            "{sscope} skipped: client-class {class} is missing, disabled or unusable"
+            "{pscope} skipped: client-class {class} is missing, disabled or unusable"
         ));
         return None;
     }
 
     // exclude: addresses inside the subnet.
     let mut exclude = BTreeSet::new();
-    for addr in &subnet.exclude {
+    for addr in &pool.exclude {
         match addr.to_string().parse::<Ipv4Addr>() {
             Ok(a) if net.contains(u32::from(a)) => {
                 exclude.insert(u32::from(a));
             }
             _ => warnings.push(format!(
-                "{sscope}: exclude {addr} is not inside the subnet; ignored"
+                "{pscope}: exclude {addr} is not inside the subnet; ignored"
             )),
         }
     }
@@ -753,9 +736,9 @@ fn render_subnet(
     // Ranges.
     let mut pools: Vec<Value> = Vec::new();
     let mut taken: Vec<(u32, u32)> = Vec::new();
-    for range in &subnet.range {
+    for range in &pool.range {
         let rname = range.name.as_ref().map(Flex::to_string).unwrap_or_default();
-        let rscope = format!("{sscope} range {rname}");
+        let rscope = format!("{pscope} range {rname}");
         let addr = |v: &Option<Flex>| {
             v.as_ref()
                 .and_then(|v| v.to_string().parse::<Ipv4Addr>().ok())
@@ -807,7 +790,7 @@ fn render_subnet(
     let mut reservations: Vec<Value> = Vec::new();
     let mut mappings = Vec::new();
     let (mut ips, mut macs, mut duids) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    for mapping in &subnet.static_mapping {
+    for mapping in &pool.static_mapping {
         let host = mapping
             .name
             .as_ref()
@@ -816,7 +799,7 @@ fn render_subnet(
         if mapping.disable {
             continue;
         }
-        let mscope = format!("{sscope} static-mapping {host}");
+        let mscope = format!("{pscope} static-mapping {host}");
         let ip = match &mapping.ip_address {
             Some(v) => match v.to_string().parse::<Ipv4Addr>() {
                 Ok(a) if net.contains(u32::from(a)) => Some(a),
@@ -892,7 +875,7 @@ fn render_subnet(
 
     if pools.is_empty() && reservations.is_empty() {
         warnings.push(format!(
-            "{sscope} skipped: no usable range and no enabled static mapping"
+            "{pscope} skipped: no usable range and no enabled static mapping"
         ));
         return None;
     }
@@ -900,18 +883,18 @@ fn render_subnet(
     let mut obj = serde_json::Map::new();
     obj.insert("subnet".into(), Value::String(net.to_prefix()));
     obj.insert("id".into(), json!(id));
-    add_options(&mut obj, subnet.option.as_ref(), ctx, sscope, warnings);
-    if subnet.ignore_client_id {
+    add_options(&mut obj, pool.option.as_ref(), ctx, pscope, warnings);
+    if pool.ignore_client_id {
         obj.insert("match-client-id".into(), Value::Bool(false));
     }
-    let lease = subnet
+    let lease = pool
         .lease
         .as_ref()
         .and_then(|v| v.to_string().parse::<u32>().ok())
         .unwrap_or(DEFAULT_LEASE);
     obj.insert("valid-lifetime".into(), json!(lease));
     obj.insert("max-valid-lifetime".into(), json!(lease));
-    if let Some(class) = &subnet.client_class {
+    if let Some(class) = &pool.client_class {
         obj.insert("client-class".into(), Value::String(class.to_string()));
     }
     if !pools.is_empty() {
@@ -1008,9 +991,8 @@ mod tests {
         render(&tree.default, &context("default", links))
     }
 
-    /// A zebra-rs from before the rename sends VyOS's key. It must read
-    /// as the same tree, in the global table and in a VRF, not as a
-    /// tree with no pool.
+    /// A zebra-rs from before the rename sends VyOS's key for the list.
+    /// Either key is read, in the global table and in a VRF.
     #[test]
     fn the_old_shared_network_name_key_is_still_read() {
         for key in ["pool", "shared-network-name"] {
@@ -1020,6 +1002,26 @@ mod tests {
             let tree: Server4Tree = serde_json::from_str(&json).unwrap();
             assert_eq!(tree.default.pool.len(), 1, "{key}");
             assert_eq!(tree.vrf[0].server.pool.len(), 2, "{key}");
+        }
+    }
+
+    /// A zebra-rs from before a pool became one subnet sends the subnets
+    /// as a list, under either key. That tree does not deserialize,
+    /// which keeps Kea on its configuration (`dhcp_server::parse`), and
+    /// the error says what is wrong.
+    #[test]
+    fn the_old_subnet_list_is_refused() {
+        for key in ["pool", "shared-network-name"] {
+            let json = format!(
+                r#"{{"{key}": [{{"name":"LAN","subnet": [{{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}}]}}]}}]}}"#
+            );
+            let err = serde_json::from_str::<Server4Tree>(&json)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.starts_with("a pool's `subnet` is a list: this is the tree of a zebra-rs from before `pool <name> subnet <prefix>`; insomnia and zebra-rs must be of the same release"),
+                "{key}: {err}"
+            );
         }
     }
 
@@ -1089,20 +1091,18 @@ mod tests {
             ],
             "log-level": "debug",
             "pool": [
-                {"name":"LAN","authoritative":null,
-                 "option":{"name-server": ["192.0.2.53","192.0.2.54"],"domain-name":"example.com"},
-                 "subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"lease":3600,
-                    "exclude": ["10.1.0.100"],
-                    "option":{"default-router":"10.1.0.1","ntp-server": ["192.0.2.123"],
-                        "static-route": [{"prefix":"198.51.100.0/24","next-hop":"10.1.0.1"}],
-                        "time-zone":"Asia/Tokyo","bootfile-name":"pxelinux.0","bootfile-server":"10.1.0.9"},
-                    "range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}],
-                    "static-mapping": [{"name":"printer","ip-address":"10.1.0.10","mac":"02:00:00:00:00:01","description":"lobby"}]}]},
-                {"name":"LAN2",
-                 "subnet": [{"prefix":"10.2.0.0/24","subnet-id":2,"ignore-client-id":null,
-                    "range": [{"name":"voip","start":"10.2.0.50","stop":"10.2.0.59","client-class":"VOIP"}]}]},
-                {"name":"OFFNET","disable":null,
-                 "subnet": [{"prefix":"10.3.0.0/24","subnet-id":3,"range": [{"name":0,"start":"10.3.0.10","stop":"10.3.0.20"}]}]}
+                {"name":"LAN","authoritative":null,"subnet":"10.1.0.0/24","subnet-id":1,"lease":3600,
+                 "exclude": ["10.1.0.100"],
+                 "option":{"name-server": ["192.0.2.53","192.0.2.54"],"domain-name":"example.com",
+                    "default-router":"10.1.0.1","ntp-server": ["192.0.2.123"],
+                    "static-route": [{"prefix":"198.51.100.0/24","next-hop":"10.1.0.1"}],
+                    "time-zone":"Asia/Tokyo","bootfile-name":"pxelinux.0","bootfile-server":"10.1.0.9"},
+                 "range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}],
+                 "static-mapping": [{"name":"printer","ip-address":"10.1.0.10","mac":"02:00:00:00:00:01","description":"lobby"}]},
+                {"name":"LAN2","subnet":"10.2.0.0/24","subnet-id":2,"ignore-client-id":null,
+                 "range": [{"name":"voip","start":"10.2.0.50","stop":"10.2.0.59","client-class":"VOIP"}]},
+                {"name":"OFFNET","disable":null,"subnet":"10.3.0.0/24","subnet-id":3,
+                 "range": [{"name":0,"start":"10.3.0.10","stop":"10.3.0.20"}]}
             ]
         }"#;
         let r = render_str(json, &links);
@@ -1172,6 +1172,14 @@ mod tests {
             "id": 1,
             "option-data": [
               {
+                "name": "domain-name-servers",
+                "data": "192.0.2.53, 192.0.2.54"
+              },
+              {
+                "name": "domain-name",
+                "data": "example.com"
+              },
+              {
                 "name": "ntp-servers",
                 "data": "192.0.2.123"
               },
@@ -1213,16 +1221,6 @@ mod tests {
                 "ip-address": "10.1.0.10"
               }
             ]
-          }
-        ],
-        "option-data": [
-          {
-            "name": "domain-name-servers",
-            "data": "192.0.2.53, 192.0.2.54"
-          },
-          {
-            "name": "domain-name",
-            "data": "example.com"
           }
         ]
       },
@@ -1284,30 +1282,29 @@ mod tests {
                 {"name":"OFF","disable":null,"hostname":{"value":"x"}}
             ],
             "pool": [
-                {"name":"NOSUB"},
-                {"name":"LAN","subnet": [
-                    {"prefix":"10.1.0.0/24","subnet-id":1,
-                     "exclude": ["10.7.0.1"],
-                     "range": [
-                        {"name":"out","start":"10.2.0.1","stop":"10.2.0.9"},
-                        {"name":"rev","start":"10.1.0.9","stop":"10.1.0.1"},
-                        {"name":"a","start":"10.1.0.100","stop":"10.1.0.150"},
-                        {"name":"b","start":"10.1.0.150","stop":"10.1.0.160"},
-                        {"name":"cls","start":"10.1.0.200","stop":"10.1.0.210","client-class":"OFF"}
-                     ],
-                     "static-mapping": [
-                        {"name":"far","ip-address":"10.2.0.5","mac":"02:00:00:00:00:01"},
-                        {"name":"both","ip-address":"10.1.0.5","mac":"02:00:00:00:00:02","duid":"00:01"},
-                        {"name":"first","ip-address":"10.1.0.6","mac":"02:00:00:00:00:03"},
-                        {"name":"dupip","ip-address":"10.1.0.6","mac":"02:00:00:00:00:04"},
-                        {"name":"dupmac","ip-address":"10.1.0.7","mac":"02:00:00:00:00:03"}
-                     ]},
-                    {"prefix":"10.1.0.0/25","subnet-id":2,"range": [{"name":0,"start":"10.1.0.10","stop":"10.1.0.20"}]},
-                    {"prefix":"10.9.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.9.0.10","stop":"10.9.0.20"}]},
-                    {"prefix":"10.8.0.0/24","subnet-id":4,"client-class":"BADHEX","range": [{"name":0,"start":"10.8.0.10","stop":"10.8.0.20"}]},
-                    {"prefix":"10.6.0.0/24","subnet-id":5},
-                    {"prefix":"10.5.0.1/24","subnet-id":6}
-                ]}
+                {"name":"NOSUB","subnet-id":9},
+                {"name":"LAN","subnet":"10.1.0.0/24","subnet-id":1,
+                 "exclude": ["10.7.0.1"],
+                 "range": [
+                    {"name":"out","start":"10.2.0.1","stop":"10.2.0.9"},
+                    {"name":"rev","start":"10.1.0.9","stop":"10.1.0.1"},
+                    {"name":"a","start":"10.1.0.100","stop":"10.1.0.150"},
+                    {"name":"b","start":"10.1.0.150","stop":"10.1.0.160"},
+                    {"name":"cls","start":"10.1.0.200","stop":"10.1.0.210","client-class":"OFF"}
+                 ],
+                 "static-mapping": [
+                    {"name":"far","ip-address":"10.2.0.5","mac":"02:00:00:00:00:01"},
+                    {"name":"both","ip-address":"10.1.0.5","mac":"02:00:00:00:00:02","duid":"00:01"},
+                    {"name":"first","ip-address":"10.1.0.6","mac":"02:00:00:00:00:03"},
+                    {"name":"dupip","ip-address":"10.1.0.6","mac":"02:00:00:00:00:04"},
+                    {"name":"dupmac","ip-address":"10.1.0.7","mac":"02:00:00:00:00:03"}
+                 ]},
+                {"name":"INSIDE","subnet":"10.1.0.0/25","subnet-id":2,"range": [{"name":0,"start":"10.1.0.10","stop":"10.1.0.20"}]},
+                {"name":"SAMEID","subnet":"10.9.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.9.0.10","stop":"10.9.0.20"}]},
+                {"name":"CLASS","subnet":"10.8.0.0/24","subnet-id":4,"client-class":"BADHEX","range": [{"name":0,"start":"10.8.0.10","stop":"10.8.0.20"}]},
+                {"name":"BARE","subnet":"10.6.0.0/24","subnet-id":5},
+                {"name":"HOST","subnet":"10.5.0.1/24","subnet-id":6},
+                {"name":"NOID","subnet":"10.4.0.0/24","range": [{"name":0,"start":"10.4.0.10","stop":"10.4.0.20"}]}
             ]
         }"#;
         let r = render_str(json, &links);
@@ -1321,36 +1318,33 @@ mod tests {
                     "{s} client-class BADHEX skipped: hostname value 0xZZ is not text or 0x-prefixed hex"
                 ),
                 format!("{s} pool NOSUB skipped: no subnet"),
+                format!("{n}: exclude 10.7.0.1 is not inside the subnet; ignored"),
+                format!("{n} range out skipped: not inside the subnet"),
+                format!("{n} range rev skipped: stop is below start"),
+                format!("{n} range b skipped: overlaps another range"),
+                format!("{n} range cls skipped: client-class OFF is missing, disabled or unusable"),
                 format!(
-                    "{n} subnet 10.1.0.0/24: exclude 10.7.0.1 is not inside the subnet; ignored"
+                    "{n} static-mapping far skipped: ip-address 10.2.0.5 is not inside the subnet"
                 ),
-                format!("{n} subnet 10.1.0.0/24 range out skipped: not inside the subnet"),
-                format!("{n} subnet 10.1.0.0/24 range rev skipped: stop is below start"),
-                format!("{n} subnet 10.1.0.0/24 range b skipped: overlaps another range"),
+                format!("{n} static-mapping both skipped: needs either a mac or a duid"),
                 format!(
-                    "{n} subnet 10.1.0.0/24 range cls skipped: client-class OFF is missing, disabled or unusable"
-                ),
-                format!(
-                    "{n} subnet 10.1.0.0/24 static-mapping far skipped: ip-address 10.2.0.5 is not inside the subnet"
-                ),
-                format!(
-                    "{n} subnet 10.1.0.0/24 static-mapping both skipped: needs either a mac or a duid"
+                    "{n} static-mapping dupip skipped: ip-address 10.1.0.6 is used by another static mapping"
                 ),
                 format!(
-                    "{n} subnet 10.1.0.0/24 static-mapping dupip skipped: ip-address 10.1.0.6 is used by another static mapping"
+                    "{n} static-mapping dupmac skipped: mac 02:00:00:00:00:03 is used by another static mapping"
                 ),
                 format!(
-                    "{n} subnet 10.1.0.0/24 static-mapping dupmac skipped: mac 02:00:00:00:00:03 is used by another static mapping"
+                    "{s} pool INSIDE skipped: subnet 10.1.0.0/25 overlaps subnet 10.1.0.0/24 of pool LAN"
                 ),
-                format!("{n} subnet 10.1.0.0/25 skipped: overlaps subnet 10.1.0.0/24"),
-                format!("{n} subnet 10.9.0.0/24 skipped: subnet-id 1 is used by another subnet"),
+                format!("{s} pool SAMEID skipped: subnet-id 1 is used by another pool"),
                 format!(
-                    "{n} subnet 10.8.0.0/24 skipped: client-class BADHEX is missing, disabled or unusable"
+                    "{s} pool CLASS skipped: client-class BADHEX is missing, disabled or unusable"
                 ),
+                format!("{s} pool BARE skipped: no usable range and no enabled static mapping"),
                 format!(
-                    "{n} subnet 10.6.0.0/24 skipped: no usable range and no enabled static mapping"
+                    "{s} pool HOST skipped: subnet 10.5.0.1/24 is not a network prefix (host bits set?)"
                 ),
-                format!("{n} subnet 10.5.0.1/24 skipped: not a network prefix (host bits set?)"),
+                format!("{s} pool NOID skipped: no subnet-id"),
             ]
         );
         assert!(r.serving);
@@ -1371,7 +1365,7 @@ mod tests {
             link(5, "red", Some("vrf"), &[]),
             link_in(6, "lanred", 5, &["10.1.0.1/24"]),
         ]);
-        let base = r#""pool": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]"#;
+        let base = r#""pool": [{"name":"LAN","subnet":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]"#;
         let ifc = |r: &Render| {
             let v: Value = serde_json::from_str(&r.text).unwrap();
             let ifc = &v["Dhcp4"]["interfaces-config"];
@@ -1441,7 +1435,7 @@ mod tests {
     fn missing_vrf() {
         let links = snapshot(&[link(2, "lan1", None, &["10.1.0.1/24"])]);
         let tree: Server4Tree = serde_json::from_str(
-            r#"{"pool": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]}"#,
+            r#"{"pool": [{"name":"LAN","subnet":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}"#,
         )
         .unwrap();
         let r = render(&tree.default, &context("blue", &links));
@@ -1458,7 +1452,7 @@ mod tests {
     fn disabled_and_empty() {
         let links = snapshot(&[link(2, "lan1", None, &["10.1.0.1/24"])]);
         let r = render_str(
-            r#"{"disable":null,"pool": [{"name":"LAN","subnet": [{"prefix":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}]}"#,
+            r#"{"disable":null,"pool": [{"name":"LAN","subnet":"10.1.0.0/24","subnet-id":1,"range": [{"name":0,"start":"10.1.0.100","stop":"10.1.0.199"}]}]}"#,
             &links,
         );
         assert!(!r.serving);

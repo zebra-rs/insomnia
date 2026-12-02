@@ -8,7 +8,7 @@ Feature: Relay per VRF to server per VRF, overlapping tenants end to end (insomn
   serves each tenant with `service dhcp-server vrf <name>` /
   `service dhcpv6-server vrf <name>`. Both tenants use the same addresses on
   every link, each on its own pair of interfaces between the routers, and
-  r2's two instances serve the same subnets from disjoint pools.
+  r2's two instances serve the same subnets from disjoint ranges.
 
       c1 (c0) ── lanred  10.1.0.1 ─┐            ┌─ wanred  192.0.2.1 ── 192.0.2.2 wanred  ─┐
                                    r1 (relay)                                              r2 (Kea red, blue)
@@ -50,10 +50,10 @@ Feature: Relay per VRF to server per VRF, overlapping tenants end to end (insomn
     And I execute "ip route add 10.1.0.0/24 via 192.0.2.1 vrf red" in namespace "r2"
     And I execute "ip route add 10.1.0.0/24 via 192.0.2.1 vrf blue" in namespace "r2"
     And I apply config "r2.conf" to namespace "r2"
-    Then insomnia log in namespace "r2" should eventually contain "kea-dhcp4 red: config-reload: 1 pools, 1 subnets, interfaces [wanred/192.0.2.2]"
-    And insomnia log in namespace "r2" should eventually contain "kea-dhcp4 blue: config-reload: 1 pools, 1 subnets, interfaces [wanblue/192.0.2.2]"
-    And insomnia log in namespace "r2" should eventually contain "kea-dhcp6 red: config-reload: 1 pools, 1 subnets, interfaces [wanred]"
-    And insomnia log in namespace "r2" should eventually contain "kea-dhcp6 blue: config-reload: 1 pools, 1 subnets, interfaces [wanblue]"
+    Then insomnia log in namespace "r2" should eventually contain "kea-dhcp4 red: config-reload: 1 pools, interfaces [wanred/192.0.2.2]"
+    And insomnia log in namespace "r2" should eventually contain "kea-dhcp4 blue: config-reload: 1 pools, interfaces [wanblue/192.0.2.2]"
+    And insomnia log in namespace "r2" should eventually contain "kea-dhcp6 red: config-reload: 1 pools, interfaces [wanred]"
+    And insomnia log in namespace "r2" should eventually contain "kea-dhcp6 blue: config-reload: 1 pools, interfaces [wanblue]"
     When I apply config "r1.conf" to namespace "r1"
     Then insomnia log in namespace "r1" should eventually contain "relay agent loaded 2 DHCPv4 and 2 DHCPv6"
     And log "relay" in namespace "r1" should eventually contain "dhcp4 vrf blue address 10.1.0.1: open"
