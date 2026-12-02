@@ -34,6 +34,12 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 [build-dependencies]
 tonic-prost-build = "0.14"
 
+# The daemon takes the workspace's clippy configuration like the three
+# member crates do. cargo warns on every build when a package of a
+# workspace with `[workspace.lints]` says nothing.
+[lints]
+workspace = true
+
 # The BDD harness (bdd/) is a workspace member so one `cargo` invocation
 # covers both; its cucumber test needs root + network namespaces and is run
 # through bdd/Makefile, never by CI (`cargo test --workspace --exclude bdd`).
