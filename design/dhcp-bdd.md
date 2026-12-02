@@ -173,11 +173,11 @@ c2 (c0) ── lan2 ─┼─ r1   zebra-rs + insomnia + kea-dhcp4 (dhcp_node.sh
 c3 (c0) ── lan3 ─┘       (lan3 has an address but no subnet)
 ```
 
-- **Config:** shared network `LAN` with `10.1.0.0/24` (`subnet-id 1`), range `.100–.199`, `exclude 10.1.0.100`, and options:
+- **Config:** pool `LAN` with `10.1.0.0/24` (`subnet-id 1`), range `.100–.199`, `exclude 10.1.0.100`, and options:
   - `default-router`, `name-server`, `domain-name`;
   - `static-route 198.51.100.0/24 next-hop 10.1.0.1`;
   - `ntp-server`.
-- **Also:** a static mapping `printer` (`c1`'s MAC → `10.1.0.10`); a client class `voip` on `vendor-class-id` with range `.50–.59` in shared network `LAN2` (`10.2.0.0/24`).
+- **Also:** a static mapping `printer` (`c1`'s MAC → `10.1.0.10`); a client class `voip` on `vendor-class-id` with range `.50–.59` in pool `LAN2` (`10.2.0.0/24`).
 
 Scenarios:
 1. **Setup.** The insomnia log shows `config-reload`, and Kea's log shows the subnet.
@@ -221,7 +221,7 @@ c2 (c0) ── lan2 ─┘
 ```
 
 - **`r2` serves only relayed traffic:** `listen-address 192.0.2.2` for v4 (Kea's UDP socket, DH8), `listen-interface wan1` for v6.
-- **One shared network holds `10.1.0.0/24` and `10.2.0.0/24`.** A client class on `relay-agent-information circuit-id lan1` gets `10.1.0.50–59`.
+- **One pool holds `10.1.0.0/24` and `10.2.0.0/24`.** A client class on `relay-agent-information circuit-id lan1` gets `10.1.0.50–59`.
 
 Scenarios:
 1. **Subnet by giaddr:** `c1` gets an address in `10.1.0.50–59` (class matched), `c2` an address in `10.2.0.0/24`.
@@ -461,8 +461,8 @@ What the implementation changed against §3–§6, and why:
 - **Found by the suite:** Kea 2.4 answers NoAddrsAvail to a directly
   connected DHCPv6 client unless the subnet has an `interface`, so the
   renderer now fills it in (`design/dhcp.md` §7.4).
-- **§3.6 (S2).** A shared network is one link to Kea: giaddr or
-  link-address picks the network, then any of its subnets may serve. The
+- **§3.6 (S2).** A pool is one link, a shared network to Kea: giaddr or
+  link-address picks the pool, then any of its subnets may serve. The
   DHCPv4 side keeps the planned single network (its 10.1.0.0/24 has only
   the class range, so a client without circuit-id `lan1` can only get
   10.2.0.0/24); the DHCPv6 subnets get a network each. Kea 2.4 receives

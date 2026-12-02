@@ -12,8 +12,10 @@ zebra-rs provides VyOS-derived DHCP server and relay configuration under
 Loading is declarative, as for the firewall and VRRP: what you removed
 from the configuration is gone from the daemon after the same commit.
 
-The four trees are VyOS's, leaf for leaf, so a VyOS
-`set service dhcp-server …` line ports unchanged.
+The four trees are VyOS's, leaf for leaf, with one rename: the
+servers' `shared-network-name <name>` is `pool <name>` here, the word
+the show commands use. A VyOS `set service dhcp-server …` line ports
+with that one substitution, and a relay line unchanged.
 
 This section is about serving and relaying DHCP. Leasing an address
 *for* a router interface (`interface <name> ipv4 address dhcp`) is
@@ -56,7 +58,7 @@ insomnia starts on the first relay configuration.
 
 ## What is supported
 
-- **DHCPv4 server**: shared networks, subnets, address ranges with
+- **DHCPv4 server**: pools, subnets, address ranges with
   excluded addresses, static mappings by MAC address or DUID, the
   common options (routers, DNS, NTP, domain search, classless static
   routes, boot files, …) at every level, and client classes that match
@@ -101,7 +103,7 @@ service
 │   ├── listen-interface … | listen-address …
 │   ├── log-level
 │   ├── client-class <name>            match a group of clients
-│   ├── shared-network-name <name>
+│   ├── pool <name>                    VyOS's shared-network-name
 │   │   ├── authoritative, description, disable
 │   │   ├── option …                   for every subnet below
 │   │   └── subnet <prefix>
@@ -117,7 +119,7 @@ service
 │   ├── disable, listen-interface …, log-level, preference
 │   ├── disable-route-autoinstall      no routes for delegated prefixes
 │   ├── global-parameters name-server …
-│   ├── shared-network-name <name>
+│   ├── pool <name>
 │   │   ├── description, disable, interface, option …
 │   │   └── subnet <prefix>
 │   │       ├── subnet-id, interface, option …
@@ -142,7 +144,7 @@ service
     └── vrf <name> …
 ```
 
-The smallest working server is one shared network with one subnet: a
+The smallest working server is one pool with one subnet: a
 `subnet-id` and a range. The smallest relay is a listen interface, an
 upstream interface and a server. The next chapters build both;
 [Sample Configurations](ch-06-06-sample-configurations.md) collects
@@ -159,7 +161,7 @@ skipped with a warning in insomnia's log that names it and says why;
 the rest of the configuration is served.
 
 ```
-dhcp-server: service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 range bad skipped: not inside the subnet
+dhcp-server: service dhcp-server pool LAN subnet 10.1.0.0/24 range bad skipped: not inside the subnet
 ```
 
 Skipping never widens who is served. A range that names a missing

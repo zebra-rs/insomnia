@@ -13,19 +13,19 @@ default router from router advertisements, not from this server.
 ```console
 set interface lan1 ipv6 address 2001:db8:1::1/64
 set service dhcpv6-server global-parameters name-server 2001:db8::53
-set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 subnet-id 1
-set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 range 0 start 2001:db8:1::100
-set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 range 0 stop 2001:db8:1::1ff
+set service dhcpv6-server pool LAN subnet 2001:db8:1::/64 subnet-id 1
+set service dhcpv6-server pool LAN subnet 2001:db8:1::/64 range 0 start 2001:db8:1::100
+set service dhcpv6-server pool LAN subnet 2001:db8:1::/64 range 0 stop 2001:db8:1::1ff
 commit
 ```
 
 ```
-kea-dhcp6 default: started: 1 shared networks, 1 subnets, interfaces [lan1]
+kea-dhcp6 default: started: 1 pools, 1 subnets, interfaces [lan1]
 ```
 
-## Shared networks and subnets
+## Pools and subnets
 
-The structure is the DHCPv4 server's: shared networks hold subnets, and
+The structure is the DHCPv4 server's: pools hold subnets, and
 every subnet needs a unique `subnet-id`.
 
 | Leaf (under `subnet <prefix>`) | Meaning |
@@ -39,7 +39,7 @@ every subnet needs a unique `subnet-id`.
 | `static-mapping <name>` | Fixed addresses or prefixes for one client |
 | `option …` | Options for this subnet |
 
-A shared network takes `description`, `disable`, `interface` and
+A pool takes `description`, `disable`, `interface` and
 `option`.
 
 ### The `interface` leaf
@@ -48,7 +48,7 @@ Kea chooses the subnet for a directly connected client by the interface
 the request arrived on, so each directly served subnet needs one.
 
 You rarely have to set it. A subnet with no `interface` of its own or
-of its shared network gets the interface that carries an address inside
+of its pool gets the interface that carries an address inside
 it. Set `interface` when no interface has such an address, or to say
 which one you mean. An `interface` that does not exist is dropped with
 a warning; Kea would refuse the whole configuration otherwise.
@@ -72,7 +72,7 @@ Relayed requests are matched by the relay's link address and need no
 | `capwap-controller` | CAPWAP access controller (52) |
 | `vendor-option cisco tftp-server` | Cisco TFTP servers. Repeatable |
 
-`option` exists on the shared network, the subnet, the range and the
+`option` exists on the pool, the subnet, the range and the
 static mapping. `global-parameters name-server` sets the DNS servers
 for the whole server.
 
@@ -82,8 +82,8 @@ A mapping identifies a client by DUID or MAC address (one of the two)
 and gives it addresses, prefixes, or both:
 
 ```console
-set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 static-mapping c1 duid 00:03:00:01:02:00:00:00:00:01
-set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 static-mapping c1 ipv6-address 2001:db8:1::10
+set service dhcpv6-server pool LAN subnet 2001:db8:1::/64 static-mapping c1 duid 00:03:00:01:02:00:00:00:00:01
+set service dhcpv6-server pool LAN subnet 2001:db8:1::/64 static-mapping c1 ipv6-address 2001:db8:1::10
 ```
 
 `ipv6-address` and `ipv6-prefix` are both repeatable. A mapping needs
@@ -95,9 +95,9 @@ A router on the LAN can ask for a whole prefix for the networks behind
 it. Give the subnet a pool to delegate from:
 
 ```console
-set service dhcpv6-server shared-network-name PD subnet 2001:db8:2::/64 subnet-id 2
-set service dhcpv6-server shared-network-name PD subnet 2001:db8:2::/64 prefix-delegation prefix 2001:db8:8000:: prefix-length 48
-set service dhcpv6-server shared-network-name PD subnet 2001:db8:2::/64 prefix-delegation prefix 2001:db8:8000:: delegated-length 56
+set service dhcpv6-server pool PD subnet 2001:db8:2::/64 subnet-id 2
+set service dhcpv6-server pool PD subnet 2001:db8:2::/64 prefix-delegation prefix 2001:db8:8000:: prefix-length 48
+set service dhcpv6-server pool PD subnet 2001:db8:2::/64 prefix-delegation prefix 2001:db8:8000:: delegated-length 56
 ```
 
 This delegates /56 prefixes out of `2001:db8:8000::/48`: 256 of them.
@@ -135,7 +135,7 @@ or static routes already cover the delegated space.
 As for DHCPv4, Kea is never told to listen everywhere:
 
 1. **`listen-interface <name>`**: those interfaces.
-2. **Otherwise**: the `interface` leaves of the shared networks and
+2. **Otherwise**: the `interface` leaves of the pools and
    subnets, plus every interface that carries an address inside a
    configured subnet.
 
@@ -178,6 +178,7 @@ Each of these is skipped with a warning naming it:
 
 ## Differences from VyOS
 
+- `pool <name>` is VyOS's `shared-network-name <name>`, as for DHCPv4.
 - Kea is reloaded in place on a commit, never restarted.
 - Kea never listens on every interface, and a subnet's `interface` is
   filled in when it can be worked out.

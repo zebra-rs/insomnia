@@ -28,11 +28,11 @@ Feature: DHCPv4 server with Kea (service dhcp-server, insomnia feature)
 
   Config files:
   - bad-range.conf: a range outside its subnet, for the skip scenario.
-  - r1.conf: the three interface addresses; shared network LAN with
+  - r1.conf: the three interface addresses; pool LAN with
     10.1.0.0/24 (range .100–.199 minus `exclude 10.1.0.100`, options
     default-router, name-server, domain-name, ntp-server and a
     static-route sent as raw option 121, a static mapping `printer` for
-    02:00:00:00:00:01 → 10.1.0.10); shared network LAN2 with 10.2.0.0/24
+    02:00:00:00:00:01 → 10.1.0.10); pool LAN2 with 10.2.0.0/24
     (range .50–.59 for client class VOIP, matched on vendor-class-id
     `voip`, and range .100–.199 for everyone else).
 
@@ -51,9 +51,9 @@ Feature: DHCPv4 server with Kea (service dhcp-server, insomnia feature)
     And insomnia log in namespace "r1" should eventually contain "show provider registered"
     And show command "show interface" in namespace "r1" should eventually contain "lan3"
     When I apply config "r1.conf" to namespace "r1"
-    Then insomnia log in namespace "r1" should eventually contain "kea-dhcp4 default: config-reload: 2 shared networks, 2 subnets, interfaces [lan1 lan2]"
+    Then insomnia log in namespace "r1" should eventually contain "kea-dhcp4 default: config-reload: 2 pools, 2 subnets, interfaces [lan1 lan2]"
 
-  Scenario: The static mapping, with every option of its subnet and shared network
+  Scenario: The static mapping, with every option of its subnet and pool
     Given the test topology exists
     Then DHCPv4 client with "option routers;option domain_name_servers;option domain_name;option ntp_servers;option classless_static_routes" on interface "c0" in namespace "c1" should obtain an address in "10.1.0.10-10.1.0.10"
     And the DHCPv4 lease on interface "c0" in namespace "c1" should have "routers" "10.1.0.1"
@@ -92,7 +92,7 @@ Feature: DHCPv4 server with Kea (service dhcp-server, insomnia feature)
 
   Scenario: A configuration change is a reload that keeps the leases
     Given the test topology exists
-    When I apply command "set service dhcp-server shared-network-name LAN option time-zone Asia/Tokyo" in namespace "r1"
+    When I apply command "set service dhcp-server pool LAN option time-zone Asia/Tokyo" in namespace "r1"
     Then DHCPv4 client with "option tzdb_timezone" on interface "c0" in namespace "c1" should obtain an address in "10.1.0.10-10.1.0.10"
     And the DHCPv4 lease on interface "c0" in namespace "c1" should have "tzdb_timezone" "Asia/Tokyo"
     And show command "show dhcp server leases" in namespace "r1" should contain "10.1.0.101"
@@ -109,7 +109,7 @@ Feature: DHCPv4 server with Kea (service dhcp-server, insomnia feature)
     When I apply config "bad-range.conf" to namespace "r1"
     Then insomnia log in namespace "r1" should eventually contain "subnet 10.1.0.0/24 range bad skipped: not inside the subnet"
     And DHCPv4 client on interface "c0" in namespace "c1" should obtain an address in "10.1.0.10-10.1.0.10"
-    When I apply command "delete service dhcp-server shared-network-name LAN subnet 10.1.0.0/24 range bad" in namespace "r1"
+    When I apply command "delete service dhcp-server pool LAN subnet 10.1.0.0/24 range bad" in namespace "r1"
 
   Scenario: disable, then delete, stop serving
     Given the test topology exists

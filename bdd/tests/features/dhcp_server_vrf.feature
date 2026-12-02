@@ -48,12 +48,12 @@ Feature: DHCP servers per VRF with overlapping tenants (service dhcp-server vrf,
     And I execute "tests/scripts/dhcp_node.sh dhcp_server_vrf_r1 kea-vrf blue" in namespace "r1"
     Then log "kea6-blue" in namespace "r1" should eventually contain "DHCP6_STARTED"
     When I apply config "r1.conf" to namespace "r1"
-    Then insomnia log in namespace "r1" should eventually contain "kea-dhcp4 red: config-reload: 1 shared networks, 1 subnets, interfaces [lanred]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp4 blue: config-reload: 1 shared networks, 1 subnets, interfaces [lanblue]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp4 default: config-reload: 1 shared networks, 1 subnets, interfaces [lan9]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 red: config-reload: 1 shared networks, 1 subnets, interfaces [lanred]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 blue: config-reload: 1 shared networks, 1 subnets, interfaces [lanblue]"
-    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 default: config-reload: 1 shared networks, 1 subnets, interfaces [lan9]"
+    Then insomnia log in namespace "r1" should eventually contain "kea-dhcp4 red: config-reload: 1 pools, 1 subnets, interfaces [lanred]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp4 blue: config-reload: 1 pools, 1 subnets, interfaces [lanblue]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp4 default: config-reload: 1 pools, 1 subnets, interfaces [lan9]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 red: config-reload: 1 pools, 1 subnets, interfaces [lanred]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 blue: config-reload: 1 pools, 1 subnets, interfaces [lanblue]"
+    And insomnia log in namespace "r1" should eventually contain "kea-dhcp6 default: config-reload: 1 pools, 1 subnets, interfaces [lan9]"
 
   Scenario: Each tenant's client gets its lease from its own instance
     Given the test topology exists

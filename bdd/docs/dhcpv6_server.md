@@ -22,7 +22,7 @@ pinned, so its DUID matches the static mapping. Requires Kea
 
 ## Config Files
 
-- r1.conf: the interface addresses; global name-server; shared network
+- r1.conf: the interface addresses; global name-server; pool
   LAN (2001:db8:1::/64, range ::100–::1ff, domain-search, static mapping
   `c1` for DUID 00:03:00:01:02:00:00:00:00:01 → 2001:db8:1::10); shared
   network PD (2001:db8:2::/64, range ::100–::1ff, prefix-delegation
@@ -33,7 +33,7 @@ pinned, so its DUID matches the static mapping. Requires Kea
 | Scenario | Result |
 |----------|--------|
 | Setup the server | |
-| The static mapping by DUID, with the global and shared-network options | |
+| The static mapping by DUID, with the global and pool options | |
 | Another client gets an address from the range | |
 | A delegated prefix is routed to the requesting router | |
 | The route goes when the lease expires | |

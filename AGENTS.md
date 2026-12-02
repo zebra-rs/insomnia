@@ -212,7 +212,7 @@ the dump from the instance directory (`src/keepalived.rs`; `show vrrp vrf <name>
 that VRF's instance); the summary appends
 `DISABLED` rows from the last committed model. DHCP relay show asks the relay agent's
 control socket for its counters (`src/relayd.rs`). DHCP server show asks the instance's
-Kea (`lease{4,6}-get-all`, `stat-lease{4,6}-get`) and maps subnet ids to shared networks
+Kea (`lease{4,6}-get-all`, `stat-lease{4,6}-get`) and maps subnet ids to pools
 with the last configuration Kea accepted; static mappings come from that configuration. `ShowRequest.json` selects JSON
 output (`vtyctl show -j`).
 

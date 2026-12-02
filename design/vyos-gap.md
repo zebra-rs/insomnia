@@ -80,7 +80,8 @@ makes sense.
 - `vrrp` is VyOS's `high-availability vrrp` with the wrapper dropped
   (`design/vrrp.md`).
 - `service dhcp-server`, `dhcpv6-server`, `dhcp-relay` and `dhcpv6-relay`
-  keep VyOS spelling (`design/dhcp.md`).
+  keep VyOS spelling, with one rename since 2026-12-02: the servers'
+  `shared-network-name` is `pool` (`design/dhcp.md` §3.4).
 - The `vrf <name>` lists under `vrrp` and under each `service` tree are
   zebra-rs extensions: VyOS has no per-VRF VRRP or relay.
 - Routing, interfaces and policy use zebra-rs's own models, so VyOS
