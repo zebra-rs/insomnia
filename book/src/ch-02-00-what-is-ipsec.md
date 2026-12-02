@@ -28,8 +28,16 @@ $ sudo systemctl enable --now strongswan
 ```
 
 If charon is not running, configuration is still validated, rendered
-and written to `/etc/swanctl/swanctl.conf` — a warning is logged and
-the config is picked up by the next `swanctl -q` or daemon start.
+and written to `/etc/swanctl/swanctl.conf`. insomnia logs one warning,
+and strongSwan loads the file when it starts:
+
+```
+ipsec: charon is not running (/var/run/charon.vici: No such file or directory (os error 2)); configuration rendered to /etc/swanctl/swanctl.conf but not loaded
+```
+
+With nothing configured under `vpn ipsec` there is nothing to load, and
+nothing is logged: a router that does not use IPsec need not run
+strongSwan.
 
 ## What is supported
 

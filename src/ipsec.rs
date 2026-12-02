@@ -20,8 +20,12 @@
 //! - the config file lives under the [`Ipsec`] task's `conf_dir`
 //!   (default `/etc/swanctl`, same as VyOS) and is loaded with
 //!   `swanctl -q` + `SWANCTL_DIR`; charon's lifecycle is NOT managed
-//!   — VyOS `reload-or-restart`s strongswan.service, zebra-rs expects
-//!   a running charon and only warns when `swanctl` is unavailable;
+//!   — VyOS `reload-or-restart`s strongswan.service, insomnia expects
+//!   a running charon. Without `swanctl`, or without a charon that
+//!   answers, the file is still rendered and one warning says it was
+//!   not loaded; when nothing is configured there is nothing to warn
+//!   about, and nothing is said. strongswan.service loads the file
+//!   when it starts (`swanctl --load-all` in its unit);
 //! - charon-level settings (`log`, `options`,
 //!   `disable-uniqreqids`) render into strongswan.d config in VyOS
 //!   and need a charon restart — not applied yet, noted in the log;
@@ -71,7 +75,7 @@ pub async fn run(
                             path: CONFIG_PATH.iter().map(|s| s.to_string()).collect(),
                             json: event.json,
                         };
-                        process(update, &conf_dir).await;
+                        process(update, &conf_dir, &vici_socket).await;
                     }
                     Ok(None) => break,
                     Err(err) => {
@@ -87,7 +91,7 @@ pub async fn run(
     }
 }
 
-async fn process(update: JsonConfigUpdate, conf_dir: &Path) {
+async fn process(update: JsonConfigUpdate, conf_dir: &Path, vici_socket: &Path) {
     tracing::debug!("ipsec: config update for /{}", update.path.join("/"));
     let cfg: IpsecConfig = match serde_json::from_str(&update.json) {
         Ok(cfg) => cfg,
@@ -100,26 +104,70 @@ async fn process(update: JsonConfigUpdate, conf_dir: &Path) {
     for warn in &warnings {
         tracing::warn!("ipsec: {warn}");
     }
-    match swanctl_apply(&conf, conf_dir).await {
-        Ok(loaded) => {
-            if loaded {
-                tracing::info!("ipsec: swanctl configuration loaded");
-            } else {
-                tracing::warn!(
-                    "ipsec: swanctl not available; configuration rendered to {} but not loaded",
-                    conf_dir.join("swanctl.conf").display()
-                );
-            }
+    let why = match swanctl_apply(&conf, conf_dir, vici_socket).await {
+        Ok(Applied::Loaded) => {
+            tracing::info!("ipsec: swanctl configuration loaded");
+            return;
         }
-        Err(err) => tracing::error!("ipsec: swanctl apply failed: {err}"),
+        Ok(Applied::NoSwanctl) => String::from("swanctl not available"),
+        Ok(Applied::NoCharon(err)) => {
+            format!("charon is not running ({}: {err})", vici_socket.display())
+        }
+        Err(err) => {
+            tracing::error!("ipsec: swanctl apply failed: {err}");
+            return;
+        }
+    };
+    // Not loaded. That is worth a warning only when there was something
+    // to load: a router that does not use IPsec need not run strongSwan.
+    if nothing_to_load(&conf) {
+        tracing::debug!("ipsec: {why}; nothing is configured, nothing to load");
+    } else {
+        tracing::warn!(
+            "ipsec: {why}; configuration rendered to {} but not loaded",
+            conf_dir.join("swanctl.conf").display()
+        );
     }
 }
 
+/// What became of a rendered `swanctl.conf`. In every case the file is
+/// in place.
+enum Applied {
+    /// `swanctl -q` loaded it into charon.
+    Loaded,
+    /// There is no `swanctl` binary: strongSwan is not installed.
+    NoSwanctl,
+    /// `swanctl -q` failed and charon does not answer on its VICI
+    /// socket, with the reason the connection gave.
+    NoCharon(std::io::Error),
+}
+
+/// Whether a rendered `swanctl.conf` is the empty skeleton: no
+/// connection and no secret, which is also what a tree with only
+/// disabled or skipped peers renders to.
+fn nothing_to_load(conf: &str) -> bool {
+    conf == render(&IpsecConfig::default()).0
+}
+
+/// What `swanctl` said on stderr, without the lines libstrongswan prints
+/// for every plugin of its load list that is not installed. They come
+/// with every run, successful or not, and bury the reason of a failure.
+fn swanctl_errors(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| !(line.starts_with("plugin '") && line.contains("failed to load")))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 /// Write `swanctl.conf` (0600 — it holds secrets) and load it into
-/// charon with `swanctl -q`. Returns `Ok(false)` when the swanctl
-/// binary is missing: the rendered file is still in place, so a later
-/// strongSwan install or manual `swanctl -q` picks it up.
-async fn swanctl_apply(conf: &str, dir: &Path) -> anyhow::Result<bool> {
+/// charon with `swanctl -q`. When the swanctl binary is missing, or
+/// charon is not there to load into, the rendered file is still in
+/// place, so a later strongSwan start or manual `swanctl -q` picks it
+/// up; [`Applied`] says which it was.
+async fn swanctl_apply(conf: &str, dir: &Path, vici_socket: &Path) -> anyhow::Result<Applied> {
     use std::os::unix::fs::PermissionsExt;
 
     tokio::fs::create_dir_all(dir).await?;
@@ -135,17 +183,22 @@ async fn swanctl_apply(conf: &str, dir: &Path) -> anyhow::Result<bool> {
         .await
     {
         Ok(output) => output,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Applied::NoSwanctl),
         Err(err) => return Err(err.into()),
     };
     if !output.status.success() {
+        // swanctl answers a charon that is not there with its whole
+        // usage text. Ask the socket ourselves, and say it in a line.
+        if let Err(err) = tokio::net::UnixStream::connect(vici_socket).await {
+            return Ok(Applied::NoCharon(err));
+        }
         anyhow::bail!(
             "swanctl -q exited {}: {}",
             output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
+            swanctl_errors(&String::from_utf8_lossy(&output.stderr))
         );
     }
-    Ok(true)
+    Ok(Applied::Loaded)
 }
 
 // ---------------------------------------------------------------
@@ -1650,6 +1703,47 @@ secrets {
         assert!(warnings.is_empty());
         assert!(conf.contains("connections {\n}\n"));
         assert!(conf.contains("secrets {\n}\n"));
+    }
+
+    /// What decides whether an unloaded file is worth a warning.
+    #[test]
+    fn nothing_to_load_is_the_empty_skeleton() {
+        // No tree, charon-level settings only, nothing but a disabled
+        // peer: no connection and no secret is rendered.
+        for json in [
+            "{}",
+            r#"{"log": {"level": 2}, "interface": ["eth0"]}"#,
+            r#"{"site-to-site": {"peer": [{"name": "p", "disable": null}]}}"#,
+        ] {
+            let (conf, _) = render_str(json).expect("parses");
+            assert!(nothing_to_load(&conf), "{json}");
+        }
+        // A secret alone is something to load, and so is a peer.
+        let psk = r#"{"authentication": {"psk": [{"name": "K", "id": ["a"], "secret": "s"}]}}"#;
+        for json in [psk, FULL] {
+            let (conf, _) = render_str(json).expect("parses");
+            assert!(!nothing_to_load(&conf), "{json}");
+        }
+    }
+
+    /// stderr of a `swanctl -q` that charon refused, from swanctl 5.9.13
+    /// on Ubuntu 24.04 (two of the twelve plugin lines kept). The plugin
+    /// lines precede the output of every run there. The last line has
+    /// "failed to load" in it too, and must stay.
+    #[test]
+    fn swanctl_errors_drop_the_plugin_lines() {
+        let stderr = "\
+plugin 'test-vectors': failed to load - test_vectors_plugin_create not found and no plugin file available
+plugin 'curl': failed to load - curl_plugin_create not found and no plugin file available
+loading connection 'broken' failed: invalid value for: proposals, config discarded
+loaded 0 of 1 connections, 1 failed to load, 1 unloaded
+";
+        assert_eq!(
+            swanctl_errors(stderr),
+            "loading connection 'broken' failed: invalid value for: proposals, config discarded\n\
+             loaded 0 of 1 connections, 1 failed to load, 1 unloaded"
+        );
+        assert_eq!(swanctl_errors(""), "");
     }
 
     #[test]
