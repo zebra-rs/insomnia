@@ -34,7 +34,14 @@ cargo fmt --all -- --check                    # CI gate
 cargo clippy --workspace --all-targets -- -D warnings   # CI gate
 ```
 
-Run locally: `RUST_LOG=debug cargo run -- --host unix:zebra-rs/vty` (env-filter logging,
+Run locally: `make run` (the top-level `Makefile`) builds the release binary and runs it
+under `sudo` against the zebra-rs of this host, the counterpart of `make run` in the
+zebra-rs tree, which has to start zebra-rs with `--feature insomnia`. It stops the
+packaged `insomnia.service` first if that is active, and does not start it again;
+`RUST_LOG=debug make run` passes the filter through. The units insomnia starts and their
+programs (keepalived, Kea, `insomnia-dhcp-relay`, `kea-notify`) stay the installed
+package's. By hand, with other options:
+`RUST_LOG=debug cargo run -- --host unix:zebra-rs/vty` (env-filter logging,
 default `info`). `--host` accepts `unix:NAME` (Linux abstract socket, the default),
 `unix:/PATH` (filesystem socket), `tcp:HOST:PORT` / `tcp://HOST:PORT`, or a bare host
 (port 2666); `--swanctl-dir` and `--vici-socket`
