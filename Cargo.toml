@@ -79,7 +79,9 @@ depends = "$auto, nftables"
 # template unit; the DHCP server backend renders Kea's configurations and
 # drives kea-dhcp4 / kea-dhcp6 through the insomnia-kea-dhcp{4,6}@ template
 # units. Recommends rather than Depends: each backend works fine without the
-# others' daemons installed.
+# others' daemons installed. packaging/setup-runtime-env.sh installs the same
+# set on a host that runs insomnia from the source tree; add a package there
+# too.
 #
 # libnss-myhostname is for zebra-rs, not for a backend. This package's
 # zebra-rs.service drop-in turns on --feature insomnia, and with it zebra-rs
