@@ -27,8 +27,8 @@ Feature: DHCPv6 server with Kea and delegated-prefix routes (service dhcpv6-serv
   Config files:
   - r1.conf: the interface addresses; global name-server; pool
     LAN (2001:db8:1::/64, range ::100–::1ff, domain-search, static mapping
-    `c1` for DUID 00:03:00:01:02:00:00:00:00:01 → 2001:db8:1::10); shared
-    network PD (2001:db8:2::/64, range ::100–::1ff, prefix-delegation
+    `c1` for DUID 00:03:00:01:02:00:00:00:00:01 → 2001:db8:1::10); pool
+    PD (2001:db8:2::/64, range ::100–::1ff, prefix-delegation
     2001:db8:8000::/48 in /56s, lease-time 20 s).
 
   Scenario: Setup the server
@@ -44,7 +44,7 @@ Feature: DHCPv6 server with Kea and delegated-prefix routes (service dhcpv6-serv
     And insomnia log in namespace "r1" should eventually contain "show provider registered"
     And show command "show interface" in namespace "r1" should eventually contain "lan2"
     When I apply config "r1.conf" to namespace "r1"
-    Then insomnia log in namespace "r1" should eventually contain "kea-dhcp6 default: config-reload: 2 pools, 2 subnets, interfaces [lan1 lan2]"
+    Then insomnia log in namespace "r1" should eventually contain "kea-dhcp6 default: config-reload: 2 pools, interfaces [lan1 lan2]"
 
   Scenario: The static mapping by DUID, with the global and pool options
     Given the test topology exists

@@ -88,9 +88,21 @@ pub struct Render {
 pub struct Instance {
     /// Pool names, in configuration order.
     pub pools: Vec<String>,
-    /// subnet-id → (pool, subnet prefix).
+    /// subnet-id → (pool, its subnet's prefix). One entry per pool.
     pub subnets: BTreeMap<u32, (String, String)>,
     pub mappings: Vec<Mapping>,
+}
+
+impl Instance {
+    /// ` of pool <name>` for the pool that has subnet `prefix`, for a
+    /// warning about a second pool that collides with it.
+    pub fn pool_of(&self, prefix: &str) -> String {
+        self.subnets
+            .values()
+            .find(|(_, p)| p == prefix)
+            .map(|(pool, _)| format!(" of pool {pool}"))
+            .unwrap_or_default()
+    }
 }
 
 /// One static mapping, for `show … static-mappings`.
@@ -103,6 +115,26 @@ pub struct Mapping {
     pub mac: String,
     pub duid: String,
     pub description: String,
+}
+
+/// A pool's `subnet` leaf: its prefix.
+///
+/// A zebra-rs from before a pool became one subnet sends a list of
+/// subnet entries under this key, each with its own ranges and
+/// mappings. That tree is refused with the reason, which keeps Kea on
+/// its current configuration ([`parse`]). Reading it as a pool without
+/// a subnet would stop serving.
+pub fn de_subnet<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    match Value::deserialize(d)? {
+        Value::Null => Ok(None),
+        Value::String(prefix) => Ok(Some(prefix)),
+        Value::Array(_) | Value::Object(_) => Err(serde::de::Error::custom(
+            "a pool's `subnet` is a list: this is the tree of a zebra-rs from before \
+             `pool <name> subnet <prefix>`; insomnia and zebra-rs must be of the same release",
+        )),
+        // Not a prefix; the render says so.
+        other => Ok(Some(other.to_string())),
+    }
 }
 
 /// An IPv4 prefix with no host bits set.
@@ -551,14 +583,12 @@ async fn apply(
                         tracing::info!("{name}: config-reload: idle (nothing to serve)")
                     }
                     Applied::Loaded => tracing::info!(
-                        "{name}: config-reload: {} pools, {} subnets, interfaces [{interfaces}]",
-                        render.instance.pools.len(),
-                        render.instance.subnets.len()
+                        "{name}: config-reload: {} pools, interfaces [{interfaces}]",
+                        render.instance.pools.len()
                     ),
                     Applied::Started => tracing::info!(
-                        "{name}: started: {} pools, {} subnets, interfaces [{interfaces}]",
-                        render.instance.pools.len(),
-                        render.instance.subnets.len()
+                        "{name}: started: {} pools, interfaces [{interfaces}]",
+                        render.instance.pools.len()
                     ),
                     Applied::Unchanged => tracing::info!("{name}: configuration unchanged"),
                     Applied::Held => tracing::info!(
@@ -953,7 +983,7 @@ fn stat_number(v: &Value) -> u128 {
         .unwrap_or(0)
 }
 
-/// Per pool: (size, leases), summed over its subnets from
+/// Per pool: (size, leases), from its subnet's row of
 /// `stat-lease{4,6}-get`. Size is Kea's count of addresses (and, for
 /// DHCPv6, delegated prefixes) in the pools; leases are those assigned.
 pub fn pool_stats(reply: &Value, loaded: &Instance) -> BTreeMap<String, (u128, u128)> {

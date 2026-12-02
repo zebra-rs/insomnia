@@ -7,7 +7,7 @@ give each VRF its own Kea pair (design/dhcp.md §19); insomnia renders one
 configuration per family per VRF from that VRF's interfaces only, so two
 tenants can serve the same subnet. `red` and `blue` both serve
 10.1.0.0/24 and 2001:db8:1::/64 on interfaces with the same addresses,
-from disjoint pools, so the address a client gets proves which instance
+from disjoint ranges, so the address a client gets proves which instance
 answered. The default VRF serves its own LAN.
 
 r1 runs zebra-rs, insomnia and the default VRF's Kea

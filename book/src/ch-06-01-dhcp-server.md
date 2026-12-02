@@ -11,55 +11,55 @@ One LAN, one range, a default router and a DNS server:
 
 ```console
 set interface lan1 ipv4 address 10.1.0.1/24
-set service dhcp-server pool LAN subnet 10.1.0.0/24 subnet-id 1
-set service dhcp-server pool LAN subnet 10.1.0.0/24 option default-router 10.1.0.1
-set service dhcp-server pool LAN subnet 10.1.0.0/24 option name-server 192.0.2.53
-set service dhcp-server pool LAN subnet 10.1.0.0/24 range 0 start 10.1.0.100
-set service dhcp-server pool LAN subnet 10.1.0.0/24 range 0 stop 10.1.0.199
+set service dhcp-server pool LAN subnet 10.1.0.0/24
+set service dhcp-server pool LAN subnet-id 1
+set service dhcp-server pool LAN option default-router 10.1.0.1
+set service dhcp-server pool LAN option name-server 192.0.2.53
+set service dhcp-server pool LAN range 0 start 10.1.0.100
+set service dhcp-server pool LAN range 0 stop 10.1.0.199
 commit
 ```
 
 insomnia's log confirms what Kea is now serving:
 
 ```
-kea-dhcp4 default: started: 1 pools, 1 subnets, interfaces [lan1]
+kea-dhcp4 default: started: 1 pools, interfaces [lan1]
 ```
 
 `lan1` is in the list because it carries an address inside the subnet;
 nothing in the configuration names it. [Where the server
 listens](#where-the-server-listens) explains the rule.
 
-## Pools and subnets
+## Pools
 
-A **pool** is one physical network: a LAN, or a group of subnets that
-share a wire. Its name is yours to choose, and the show commands report
-by it. A pool holds one or more **subnets**.
+A **pool** is one subnet and everything served from it: its address
+ranges, its static mappings and its options. Its name is yours to
+choose, and the show commands report by it.
 
-VyOS calls a pool `shared-network-name`, and Kea calls it a shared
-network. What Kea calls pools are the `range`s of a subnet here.
+VyOS has two levels here, a `shared-network-name` that holds a list of
+subnets. A pool is always exactly one subnet, so two subnets are two
+pools, and two subnets that share one wire cannot be served together.
+What Kea calls pools are the `range`s of a pool here.
 
-Every subnet needs a `subnet-id`: a number, unique across the server,
-that Kea writes into its lease file. Keep it stable. Renumbering a
-subnet's id detaches the leases already granted from it.
+Every pool needs a `subnet` and a `subnet-id`. The id is a number,
+unique across the server, that Kea writes into its lease file. Keep it
+stable. Renumbering a pool's id detaches the leases already granted
+from it.
 
 | Leaf (under `pool <name>`) | Meaning |
 |---|---|
-| `authoritative` | Answer a request for an address this network does not know with a NAK, so a client that moved here asks again at once |
-| `description` | Free text |
-| `disable` | Stop serving this pool |
-| `option …` | Options for every subnet in it |
-
-| Leaf (under `subnet <prefix>`) | Meaning |
-|---|---|
+| `subnet <prefix>` | Required. The network this pool serves |
 | `subnet-id` | Required. 1..4294967294, unique |
 | `range <name> start <a> stop <b>` | An address range to lease from. Several are allowed |
 | `exclude <address>` | An address inside a range that is never leased. Repeatable |
 | `lease` | Lease time in seconds. Default 86400 (one day) |
 | `static-mapping <name>` | A fixed address for one client |
-| `client-class <name>` | Serve this subnet only to clients in the class |
+| `option …` | Options for the clients of this pool |
+| `authoritative` | Answer a request for an address this network does not know with a NAK, so a client that moved here asks again at once |
+| `client-class <name>` | Serve this pool only to clients in the class |
 | `ignore-client-id` | Identify clients by MAC address only, ignoring the client identifier |
-| `option …` | Options for this subnet, overriding the pool's |
-| `description`, `disable` | As above |
+| `description` | Free text |
+| `disable` | Stop serving this pool |
 
 A range may carry its own `client-class` and `option` leaves too.
 
@@ -69,8 +69,8 @@ A range may carry its own `client-class` and `option` leaves too.
 
 ## Options
 
-`option` exists at four levels: pool, subnet, range and static
-mapping. The most specific one wins. The leaves are VyOS's.
+`option` exists at three levels: pool, range and static mapping. The
+most specific one wins. The leaves are VyOS's.
 
 | Leaf | DHCP option |
 |---|---|
@@ -112,30 +112,31 @@ A static mapping reserves an address for one client, identified by its
 MAC address or by its DUID (one of the two, not both):
 
 ```console
-set service dhcp-server pool LAN subnet 10.1.0.0/24 static-mapping printer mac 02:00:00:00:00:01
-set service dhcp-server pool LAN subnet 10.1.0.0/24 static-mapping printer ip-address 10.1.0.10
-set service dhcp-server pool LAN subnet 10.1.0.0/24 static-mapping printer description lobby
+set service dhcp-server pool LAN static-mapping printer mac 02:00:00:00:00:01
+set service dhcp-server pool LAN static-mapping printer ip-address 10.1.0.10
+set service dhcp-server pool LAN static-mapping printer description lobby
 ```
 
-The address must lie inside the subnet. It does not have to be inside a
-range, and usually is not. A mapping can carry its own `option` leaves
-and can be switched off with `disable`.
+The address must lie inside the pool's subnet. It does not have to be
+inside a range, and usually is not. A mapping can carry its own
+`option` leaves and can be switched off with `disable`.
 
 ## Client classes
 
 A client class groups clients by what they send, and a range or a
-subnet can then be reserved for the class.
+whole pool can then be reserved for the class.
 
 ```console
 set service dhcp-server client-class VOIP vendor-class-id value voip
-set service dhcp-server pool LAN2 subnet 10.2.0.0/24 range voip start 10.2.0.50
-set service dhcp-server pool LAN2 subnet 10.2.0.0/24 range voip stop 10.2.0.59
-set service dhcp-server pool LAN2 subnet 10.2.0.0/24 range voip client-class VOIP
+set service dhcp-server pool LAN2 subnet 10.2.0.0/24
+set service dhcp-server pool LAN2 range voip start 10.2.0.50
+set service dhcp-server pool LAN2 range voip stop 10.2.0.59
+set service dhcp-server pool LAN2 range voip client-class VOIP
 ```
 
 Phones that send the vendor class `voip` get an address from
 `10.2.0.50`–`10.2.0.59`. Other clients on that subnet are served from
-its other ranges.
+the pool's other ranges.
 
 | Match (under `client-class <name>`) | Compares |
 |---|---|
@@ -147,7 +148,7 @@ its other ranges.
 - A value is compared whole: it is text, or hex written as `0x…`.
 - Several matches in one class must all hold.
 - A class can carry `option` leaves, which its members receive.
-- A range or subnet that names a class which is missing, disabled or
+- A range or pool that names a class which is missing, disabled or
   has no usable match is skipped, with a warning. It is never served
   to everyone instead.
 
@@ -190,11 +191,11 @@ not reloaded.
 Each of these is skipped with a warning naming it; everything else is
 served.
 
-- A subnet that is not a network prefix (host bits set), that overlaps
-  another subnet, that reuses a `subnet-id`, or that has neither a
-  usable range nor an enabled static mapping.
-- A range that lies outside its subnet, whose `stop` is below its
-  `start`, or that overlaps another range.
+- A pool whose subnet is not a network prefix (host bits set) or
+  overlaps another pool's, that reuses a `subnet-id`, or that has
+  neither a usable range nor an enabled static mapping.
+- A range that lies outside the pool's subnet, whose `stop` is below
+  its `start`, or that overlaps another range.
 - A static mapping without a MAC address or DUID, with an address
   outside the subnet, or that reuses another mapping's address, MAC
   address or DUID.
@@ -204,8 +205,12 @@ served.
 
 ## Differences from VyOS
 
-- `pool <name>` is VyOS's `shared-network-name <name>`. Everything below
-  it keeps VyOS's names.
+- `pool <name>` is VyOS's `shared-network-name <name>`.
+- A pool is one subnet. VyOS's `subnet <prefix>` list is a leaf of the
+  pool here, and what VyOS has under a subnet is directly under the
+  pool, so `option`, `description` and `disable` exist once instead of
+  at both levels. Several subnets in one shared network are not
+  supported. The leaf names are VyOS's.
 - Kea is reloaded in place on a commit, never restarted (see
   [How insomnia Drives Kea and the Relay
   Agent](ch-06-05-kea-and-insomnia.md)).

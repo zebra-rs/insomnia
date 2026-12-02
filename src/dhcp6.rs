@@ -8,9 +8,15 @@
 //!
 //! Deviations from VyOS, all deliberate:
 //! - the list of links is `pool <name>`, not VyOS's
-//!   `shared-network-name <name>`, as for DHCPv4 (dhcp4.rs);
+//!   `shared-network-name <name>`, and a pool is one subnet, as for
+//!   DHCPv4 (dhcp4.rs): `subnet <prefix>` is a leaf of the pool, and
+//!   what VyOS has under a subnet (`subnet-id`, `range`,
+//!   `prefix-delegation`, `static-mapping`, `lease-time`) is under the
+//!   pool, with the `option` and `interface` of the two levels as one.
+//!   A pool renders to a Kea shared network holding its one subnet,
+//!   with everything but the name on the subnet;
 //! - Kea never listens on `"*"` (DH8): with no `listen-interface`, the
-//!   listen set is the pool and subnet `interface` leaves
+//!   listen set is the pools' `interface` leaves
 //!   plus the interfaces of the instance's VRF that carry an address
 //!   inside an enabled subnet. An interface joins only once its
 //!   link-local address has finished duplicate address detection:
@@ -30,9 +36,8 @@
 //! - `stat_cmds` is loaded, as for DHCPv4;
 //! - an `interface` leaf naming an interface that does not exist is
 //!   dropped with a warning (Kea would refuse the whole configuration);
-//! - a subnet with no `interface` of its own or of its pool
-//!   gets the one interface of the VRF that carries an address inside
-//!   it: Kea 2.4 selects a subnet for a directly connected client only
+//! - a pool with no `interface` gets the one interface of the VRF
+//!   that carries an address inside its subnet: Kea 2.4 selects a subnet for a directly connected client only
 //!   by `interface`, and answers NoAddrsAvail otherwise (relayed
 //!   requests are still selected by link-address).
 
@@ -42,7 +47,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::dhcp_server::{Context, Instance, Mapping, Net6, Render, loggers};
+use crate::dhcp_server::{Context, Instance, Mapping, Net6, Render, de_subnet, loggers};
 use crate::json::{Flex, de_flex_vec, de_presence};
 use crate::pd_routes::Ranges;
 
@@ -83,7 +88,7 @@ pub struct Server6 {
     pub global_parameters: Option<GlobalParameters>,
     /// `pool <name>`, with VyOS's name as an alias: see `Server4::pool`.
     #[serde(alias = "shared-network-name")]
-    pub pool: Vec<SharedNetwork6>,
+    pub pool: Vec<Pool6>,
 }
 
 impl Server6 {
@@ -99,26 +104,21 @@ pub struct GlobalParameters {
     pub name_server: Vec<Flex>,
 }
 
+/// `pool <name>`: one subnet with its ranges, delegated prefixes and
+/// static mappings.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "kebab-case", default)]
-pub struct SharedNetwork6 {
+pub struct Pool6 {
     pub name: Option<Flex>,
+    #[serde(deserialize_with = "de_subnet")]
+    pub subnet: Option<String>,
+    pub subnet_id: Option<Flex>,
     pub description: Option<Flex>,
     #[serde(deserialize_with = "de_presence")]
     pub disable: bool,
     pub interface: Option<Flex>,
-    pub option: Option<Options6>,
-    pub subnet: Vec<Subnet6>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "kebab-case", default)]
-pub struct Subnet6 {
-    pub prefix: Option<Flex>,
-    pub subnet_id: Option<Flex>,
-    pub option: Option<Options6>,
-    pub interface: Option<Flex>,
     pub lease_time: Option<LeaseTime>,
+    pub option: Option<Options6>,
     pub range: Vec<Range6>,
     pub prefix_delegation: Option<PrefixDelegation>,
     pub static_mapping: Vec<StaticMapping6>,
@@ -378,63 +378,54 @@ pub fn render(server: &Server6, ctx: &Context) -> Render {
     let mut nets: Vec<Net6> = Vec::new();
     let mut named: BTreeSet<String> = BTreeSet::new();
     let mut delegated: Vec<Net6> = Vec::new();
-    for network in &server.pool {
-        let Some(name) = network.name.as_ref().map(Flex::to_string) else {
+    // Pools: one Kea shared network each, holding the pool's subnet.
+    for pool in &server.pool {
+        let Some(name) = pool.name.as_ref().map(Flex::to_string) else {
             continue;
         };
-        if network.disable {
+        if pool.disable {
             continue;
         }
-        let nscope = format!("{scope} pool {name}");
-        if network.subnet.is_empty() {
-            warnings.push(format!("{nscope} skipped: no subnet"));
+        let pscope = format!("{scope} pool {name}");
+        let Some((net, id, mut subnet, mappings, pd)) =
+            render_pool(pool, &pscope, ctx, &mut warnings)
+        else {
+            continue;
+        };
+        if !ids.insert(id) {
+            warnings.push(format!(
+                "{pscope} skipped: subnet-id {id} is used by another pool"
+            ));
             continue;
         }
-        let mut subnets: Vec<Value> = Vec::new();
-        for subnet in &network.subnet {
-            let prefix = subnet
-                .prefix
-                .as_ref()
-                .map(Flex::to_string)
-                .unwrap_or_default();
-            let sscope = format!("{nscope} subnet {prefix}");
-            let Some((net, id, mut value, mappings, pd)) =
-                render_subnet(subnet, &prefix, &sscope, ctx, &mut warnings)
-            else {
-                continue;
-            };
-            if !ids.insert(id) {
-                warnings.push(format!(
-                    "{sscope} skipped: subnet-id {id} is used by another subnet"
-                ));
-                continue;
-            }
-            if let Some(other) = nets.iter().find(|n| n.overlaps(&net)) {
-                warnings.push(format!(
-                    "{sscope} skipped: overlaps subnet {}",
-                    other.to_prefix()
-                ));
-                ids.remove(&id);
-                continue;
-            }
-            if let Some(ifname) = &subnet.interface {
+        if let Some(other) = nets.iter().find(|n| n.overlaps(&net)) {
+            warnings.push(format!(
+                "{pscope} skipped: subnet {} overlaps subnet {}{}",
+                net.to_prefix(),
+                other.to_prefix(),
+                instance.pool_of(&other.to_prefix())
+            ));
+            ids.remove(&id);
+            continue;
+        }
+        // Kea selects a subnet for a directly connected client only by
+        // its `interface`: the pool's, or else the one interface of the
+        // VRF connected to the subnet.
+        let ifname = match &pool.interface {
+            Some(ifname) => {
                 let ifname = ifname.to_string();
                 if members.contains_key(&ifname) {
-                    value
-                        .as_object_mut()
-                        .unwrap()
-                        .insert("interface".into(), Value::String(ifname.clone()));
-                    named.insert(ifname);
+                    named.insert(ifname.clone());
+                    Some(ifname)
                 } else {
                     warnings.push(format!(
-                        "{sscope}: interface {ifname} does not exist{}; not set",
+                        "{pscope}: interface {ifname} does not exist{}; not set",
                         vrf_suffix(ctx.vrf)
                     ));
+                    None
                 }
-            } else if network.interface.is_none() {
-                // Kea selects a subnet for a directly connected client
-                // only by its `interface`; name the one interface of the
-                // VRF connected to the subnet.
+            }
+            None => {
                 let connected: Vec<&String> = members
                     .iter()
                     .filter(|(_, index)| {
@@ -447,47 +438,25 @@ pub fn render(server: &Server6, ctx: &Context) -> Render {
                     })
                     .map(|(name, _)| name)
                     .collect();
-                if let [ifname] = connected.as_slice() {
-                    value
-                        .as_object_mut()
-                        .unwrap()
-                        .insert("interface".into(), Value::String((*ifname).clone()));
+                match connected.as_slice() {
+                    [ifname] => Some((*ifname).clone()),
+                    _ => None,
                 }
             }
-            delegated.extend(pd);
-            nets.push(net);
-            instance.subnets.insert(id, (name.clone(), net.to_prefix()));
-            instance.mappings.extend(mappings.into_iter().map(|mut m| {
-                m.pool = name.clone();
-                m
-            }));
-            subnets.push(value);
+        };
+        if let (Some(ifname), Some(obj)) = (ifname, subnet.as_object_mut()) {
+            obj.insert("interface".into(), Value::String(ifname));
         }
-        if subnets.is_empty() {
-            continue;
-        }
+        delegated.extend(pd);
+        nets.push(net);
+        instance.subnets.insert(id, (name.clone(), net.to_prefix()));
+        instance.mappings.extend(mappings.into_iter().map(|mut m| {
+            m.pool = name.clone();
+            m
+        }));
         let mut obj = serde_json::Map::new();
         obj.insert("name".into(), Value::String(name.clone()));
-        obj.insert("subnet6".into(), Value::Array(subnets));
-        add_options(
-            &mut obj,
-            network.option.as_ref(),
-            ctx,
-            &nscope,
-            &mut warnings,
-        );
-        if let Some(ifname) = &network.interface {
-            let ifname = ifname.to_string();
-            if members.contains_key(&ifname) {
-                obj.insert("interface".into(), Value::String(ifname.clone()));
-                named.insert(ifname);
-            } else {
-                warnings.push(format!(
-                    "{nscope}: interface {ifname} does not exist{}; not set",
-                    vrf_suffix(ctx.vrf)
-                ));
-            }
-        }
+        obj.insert("subnet6".into(), Value::Array(vec![subnet]));
         networks.push(Value::Object(obj));
         instance.pools.push(name);
     }
@@ -604,34 +573,39 @@ pub fn render(server: &Server6, ctx: &Context) -> Render {
 /// `(net, id, subnet6 entry, mappings, delegated prefixes)`.
 type Rendered = (Net6, u32, Value, Vec<Mapping>, Vec<Net6>);
 
-fn render_subnet(
-    subnet: &Subnet6,
-    prefix: &str,
-    sscope: &str,
+/// One pool → its `subnet6` entry, or nothing with the warning that
+/// says why.
+fn render_pool(
+    pool: &Pool6,
+    pscope: &str,
     ctx: &Context,
     warnings: &mut Vec<String>,
 ) -> Option<Rendered> {
+    let Some(prefix) = &pool.subnet else {
+        warnings.push(format!("{pscope} skipped: no subnet"));
+        return None;
+    };
     let Some(net) = Net6::parse(prefix) else {
         warnings.push(format!(
-            "{sscope} skipped: not a network prefix (host bits set?)"
+            "{pscope} skipped: subnet {prefix} is not a network prefix (host bits set?)"
         ));
         return None;
     };
-    let Some(id) = subnet
+    let Some(id) = pool
         .subnet_id
         .as_ref()
         .and_then(|v| v.to_string().parse::<u32>().ok())
     else {
-        warnings.push(format!("{sscope} skipped: no subnet-id"));
+        warnings.push(format!("{pscope} skipped: no subnet-id"));
         return None;
     };
 
     // Address ranges.
     let mut pools: Vec<Value> = Vec::new();
     let mut taken: Vec<(u128, u128)> = Vec::new();
-    for range in &subnet.range {
+    for range in &pool.range {
         let rname = range.name.as_ref().map(Flex::to_string).unwrap_or_default();
-        let rscope = format!("{sscope} range {rname}");
+        let rscope = format!("{pscope} range {rname}");
         let (pool, lo, hi) = if let Some(p) = &range.prefix {
             let Some(rnet) = Net6::parse(&p.to_string()) else {
                 warnings.push(format!(
@@ -682,14 +656,14 @@ fn render_subnet(
     // Delegated prefixes.
     let mut pd_pools: Vec<Value> = Vec::new();
     let mut pd_nets: Vec<Net6> = Vec::new();
-    for pd in subnet
+    for pd in pool
         .prefix_delegation
         .as_ref()
         .map(|p| p.prefix.as_slice())
         .unwrap_or_default()
     {
         let p = pd.prefix.as_ref().map(Flex::to_string).unwrap_or_default();
-        let pscope = format!("{sscope} prefix-delegation prefix {p}");
+        let pscope = format!("{pscope} prefix-delegation prefix {p}");
         let (Some(plen), Some(dlen)) = (
             u8_of(pd.prefix_length.as_ref()),
             u8_of(pd.delegated_length.as_ref()),
@@ -767,7 +741,7 @@ fn render_subnet(
     let mut mappings = Vec::new();
     let (mut addrs_seen, mut prefixes_seen) = (BTreeSet::new(), BTreeSet::new());
     let (mut macs, mut duids) = (BTreeSet::new(), BTreeSet::new());
-    'mapping: for mapping in &subnet.static_mapping {
+    'mapping: for mapping in &pool.static_mapping {
         let host = mapping
             .name
             .as_ref()
@@ -776,7 +750,7 @@ fn render_subnet(
         if mapping.disable {
             continue;
         }
-        let mscope = format!("{sscope} static-mapping {host}");
+        let mscope = format!("{pscope} static-mapping {host}");
         let mac = mapping.mac.as_ref().map(|m| m.to_string().to_lowercase());
         let duid = mapping.duid.as_ref().map(|d| d.to_string().to_lowercase());
         if mac.is_some() == duid.is_some() {
@@ -870,14 +844,14 @@ fn render_subnet(
     let mut obj = serde_json::Map::new();
     obj.insert("subnet".into(), Value::String(net.to_prefix()));
     obj.insert("id".into(), json!(id));
-    add_options(&mut obj, subnet.option.as_ref(), ctx, sscope, warnings);
+    add_options(&mut obj, pool.option.as_ref(), ctx, pscope, warnings);
     if !pools.is_empty() {
         obj.insert("pools".into(), Value::Array(pools));
     }
     if !pd_pools.is_empty() {
         obj.insert("pd-pools".into(), Value::Array(pd_pools));
     }
-    if let Some(lt) = &subnet.lease_time {
+    if let Some(lt) = &pool.lease_time {
         let n = |v: &Option<Flex>| v.as_ref().and_then(|v| v.to_string().parse::<u32>().ok());
         if let Some(v) = n(&lt.default) {
             obj.insert("valid-lifetime".into(), json!(v));
@@ -968,9 +942,8 @@ mod tests {
         render(&tree.default, &ctx6("default", links))
     }
 
-    /// A zebra-rs from before the rename sends VyOS's key. It must read
-    /// as the same tree, in the global table and in a VRF, not as a
-    /// tree with no pool.
+    /// A zebra-rs from before the rename sends VyOS's key for the list.
+    /// Either key is read, in the global table and in a VRF.
     #[test]
     fn the_old_shared_network_name_key_is_still_read() {
         for key in ["pool", "shared-network-name"] {
@@ -980,6 +953,24 @@ mod tests {
             let tree: Server6Tree = serde_json::from_str(&json).unwrap();
             assert_eq!(tree.default.pool.len(), 1, "{key}");
             assert_eq!(tree.vrf[0].server.pool.len(), 2, "{key}");
+        }
+    }
+
+    /// The subnets as a list, from a zebra-rs before a pool became one
+    /// subnet: refused with the reason, as for DHCPv4.
+    #[test]
+    fn the_old_subnet_list_is_refused() {
+        for key in ["pool", "shared-network-name"] {
+            let json = format!(
+                r#"{{"{key}": [{{"name":"LAN","subnet": [{{"prefix":"2001:db8:1::/64","subnet-id":1}}]}}]}}"#
+            );
+            let err = serde_json::from_str::<Server6Tree>(&json)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.starts_with("a pool's `subnet` is a list"),
+                "{key}: {err}"
+            );
         }
     }
 
@@ -994,15 +985,15 @@ mod tests {
             "global-parameters": {"name-server": ["2001:db8::53"]},
             "preference": 10,
             "pool": [
-                {"name":"LAN","interface":"lan2",
-                 "option":{"domain-search": ["example.com"],"sip-server": ["2001:db8::5060","sip.example"]},
-                 "subnet": [{"prefix":"2001:db8:1::/64","subnet-id":1,
-                    "lease-time":{"default":3600,"maximum":7200},
-                    "range": [{"name":0,"start":"2001:db8:1::100","stop":"2001:db8:1::1ff"},
-                              {"name":1,"prefix":"2001:db8:1:0:8000::/65"}],
-                    "prefix-delegation":{"prefix": [{"prefix":"2001:db8:8000::","delegated-length":56,"prefix-length":48}]},
-                    "static-mapping": [{"name":"c1","duid":"00:03:00:01:02:00:00:00:00:01","ipv6-address": ["2001:db8:1::10"]}],
-                    "option":{"name-server": ["2001:db8::54"],"vendor-option":{"cisco":{"tftp-server": ["2001:db8::69"]}}}}]}
+                {"name":"LAN","interface":"lan2","subnet":"2001:db8:1::/64","subnet-id":1,
+                 "lease-time":{"default":3600,"maximum":7200},
+                 "option":{"name-server": ["2001:db8::54"],"domain-search": ["example.com"],
+                    "sip-server": ["2001:db8::5060","sip.example"],
+                    "vendor-option":{"cisco":{"tftp-server": ["2001:db8::69"]}}},
+                 "range": [{"name":0,"start":"2001:db8:1::100","stop":"2001:db8:1::1ff"},
+                           {"name":1,"prefix":"2001:db8:1:0:8000::/65"}],
+                 "prefix-delegation":{"prefix": [{"prefix":"2001:db8:8000::","delegated-length":56,"prefix-length":48}]},
+                 "static-mapping": [{"name":"c1","duid":"00:03:00:01:02:00:00:00:00:01","ipv6-address": ["2001:db8:1::10"]}]}
             ]
         }"#;
         let r = render_str(json, &links);
@@ -1089,6 +1080,18 @@ mod tests {
                 "data": "2001:db8::54"
               },
               {
+                "name": "domain-search",
+                "data": "example.com"
+              },
+              {
+                "name": "sip-server-addr",
+                "data": "2001:db8::5060"
+              },
+              {
+                "name": "sip-server-dns",
+                "data": "sip.example"
+              },
+              {
                 "name": "vendor-opts",
                 "data": "9"
               },
@@ -1123,24 +1126,10 @@ mod tests {
                   "2001:db8:1::10"
                 ]
               }
-            ]
+            ],
+            "interface": "lan2"
           }
-        ],
-        "option-data": [
-          {
-            "name": "domain-search",
-            "data": "example.com"
-          },
-          {
-            "name": "sip-server-addr",
-            "data": "2001:db8::5060"
-          },
-          {
-            "name": "sip-server-dns",
-            "data": "sip.example"
-          }
-        ],
-        "interface": "lan2"
+        ]
       }
     ],
     "loggers": [
@@ -1170,9 +1159,9 @@ mod tests {
         let (l, mut a) = link(2, "lan1", None, &["fe80::1/64", "2001:db8:1::1/64"]);
         a[0].tentative = true;
         let links = snapshot(&[(l, a)]);
-        let json = r#"{"disable-route-autoinstall":null,"pool": [{"name":"LAN","subnet": [{"prefix":"2001:db8:1::/64","subnet-id":1,
+        let json = r#"{"disable-route-autoinstall":null,"pool": [{"name":"LAN","subnet":"2001:db8:1::/64","subnet-id":1,
             "range": [{"name":0,"start":"2001:db8:1::100","stop":"2001:db8:1::1ff"}],
-            "prefix-delegation":{"prefix": [{"prefix":"2001:db8:8000::","delegated-length":56,"prefix-length":48}]}}]}]}"#;
+            "prefix-delegation":{"prefix": [{"prefix":"2001:db8:8000::","delegated-length":56,"prefix-length":48}]}}]}"#;
         let r = render_str(json, &links);
         assert!(!r.serving);
         assert!(r.warnings[0].contains("no interface to listen on"));
@@ -1198,8 +1187,8 @@ mod tests {
         );
     }
 
-    /// A directly connected subnet gets its interface named, unless the
-    /// subnet or its pool names one.
+    /// A pool whose subnet is directly connected gets that interface
+    /// named, unless the pool names one itself.
     #[test]
     fn connected_subnet_gets_interface() {
         let links = snapshot(&[
@@ -1207,22 +1196,24 @@ mod tests {
             link(3, "lan2", None, &["fe80::2/64", "2001:db8:2::1/64"]),
         ]);
         let json = r#"{"pool": [
-            {"name":"A","subnet": [{"prefix":"2001:db8:1::/64","subnet-id":1,"range": [{"name":0,"start":"2001:db8:1::100","stop":"2001:db8:1::1ff"}]}]},
-            {"name":"B","interface":"lan1","subnet": [{"prefix":"2001:db8:2::/64","subnet-id":2,"range": [{"name":0,"start":"2001:db8:2::100","stop":"2001:db8:2::1ff"}]}]}
+            {"name":"A","subnet":"2001:db8:1::/64","subnet-id":1,"range": [{"name":0,"start":"2001:db8:1::100","stop":"2001:db8:1::1ff"}]},
+            {"name":"B","interface":"lan1","subnet":"2001:db8:2::/64","subnet-id":2,"range": [{"name":0,"start":"2001:db8:2::100","stop":"2001:db8:2::1ff"}]}
         ]}"#;
         let r = render_str(json, &links);
         let v: Value = serde_json::from_str(&r.text).unwrap();
         let nets = &v["Dhcp6"]["shared-networks"];
         assert_eq!(nets[0]["subnet6"][0]["interface"], "lan1");
-        assert_eq!(nets[1]["interface"], "lan1");
-        assert!(nets[1]["subnet6"][0].get("interface").is_none());
+        // B's subnet is on lan2, and the pool says lan1.
+        assert_eq!(nets[1]["subnet6"][0]["interface"], "lan1");
+        // The interface is the subnet's; the network carries the name.
+        assert!(nets[1].get("interface").is_none());
     }
 
     #[test]
     fn skips_with_warnings() {
         let links = snapshot(&[link(2, "lan1", None, &["fe80::1/64", "2001:db8:1::1/64"])]);
-        let json = r#"{"pool": [{"name":"LAN","subnet": [
-            {"prefix":"2001:db8:1::/64","subnet-id":1,"interface":"eth9",
+        let json = r#"{"pool": [
+            {"name":"LAN","subnet":"2001:db8:1::/64","subnet-id":1,"interface":"eth9",
              "range": [
                 {"name":"half","start":"2001:db8:1::100"},
                 {"name":"out","prefix":"2001:db8:2::/80"},
@@ -1239,35 +1230,44 @@ mod tests {
                 {"name":"ok","duid":"00:03","ipv6-address": ["2001:db8:1::10"]},
                 {"name":"dup","duid":"00:04","ipv6-address": ["2001:db8:1::10"]}
              ]},
-            {"prefix":"2001:db8:1::/48","subnet-id":2}
-        ]}]}"#;
+            {"name":"WIDE","subnet":"2001:db8:1::/48","subnet-id":2},
+            {"name":"NOSUB","subnet-id":3},
+            {"name":"SAMEID","subnet":"2001:db8:5::/64","subnet-id":1},
+            {"name":"HOST","subnet":"2001:db8:6::1/64","subnet-id":6},
+            {"name":"NOID","subnet":"2001:db8:7::/64"}
+        ]}"#;
         let r = render_str(json, &links);
-        let n = "service dhcpv6-server pool LAN subnet";
+        let s = "service dhcpv6-server";
+        let n = "service dhcpv6-server pool LAN";
         assert_eq!(
             r.warnings,
             [
+                format!("{n} range half skipped: needs a prefix, or a start and a stop address"),
+                format!("{n} range out skipped: not inside the subnet"),
+                format!("{n} range b skipped: overlaps another range"),
                 format!(
-                    "{n} 2001:db8:1::/64 range half skipped: needs a prefix, or a start and a stop address"
-                ),
-                format!("{n} 2001:db8:1::/64 range out skipped: not inside the subnet"),
-                format!("{n} 2001:db8:1::/64 range b skipped: overlaps another range"),
-                format!(
-                    "{n} 2001:db8:1::/64 prefix-delegation prefix 2001:db8:8000:: skipped: prefix-length 56 is longer than delegated-length 48"
+                    "{n} prefix-delegation prefix 2001:db8:8000:: skipped: prefix-length 56 is longer than delegated-length 48"
                 ),
                 format!(
-                    "{n} 2001:db8:1::/64 prefix-delegation prefix 2001:db8:9000:: skipped: excluded-prefix-length 56 is not longer than delegated-length 56"
+                    "{n} prefix-delegation prefix 2001:db8:9000:: skipped: excluded-prefix-length 56 is not longer than delegated-length 56"
+                ),
+                format!("{n} static-mapping none skipped: needs an ipv6-address or an ipv6-prefix"),
+                format!(
+                    "{n} static-mapping far skipped: ipv6-address 2001:db8:2::1 is not inside the subnet"
                 ),
                 format!(
-                    "{n} 2001:db8:1::/64 static-mapping none skipped: needs an ipv6-address or an ipv6-prefix"
+                    "{n} static-mapping dup skipped: ipv6-address 2001:db8:1::10 is used by another static mapping"
                 ),
+                format!("{n}: interface eth9 does not exist; not set"),
                 format!(
-                    "{n} 2001:db8:1::/64 static-mapping far skipped: ipv6-address 2001:db8:2::1 is not inside the subnet"
+                    "{s} pool WIDE skipped: subnet 2001:db8:1::/48 overlaps subnet 2001:db8:1::/64 of pool LAN"
                 ),
+                format!("{s} pool NOSUB skipped: no subnet"),
+                format!("{s} pool SAMEID skipped: subnet-id 1 is used by another pool"),
                 format!(
-                    "{n} 2001:db8:1::/64 static-mapping dup skipped: ipv6-address 2001:db8:1::10 is used by another static mapping"
+                    "{s} pool HOST skipped: subnet 2001:db8:6::1/64 is not a network prefix (host bits set?)"
                 ),
-                format!("{n} 2001:db8:1::/64: interface eth9 does not exist; not set"),
-                format!("{n} 2001:db8:1::/48 skipped: overlaps subnet 2001:db8:1::/64"),
+                format!("{s} pool NOID skipped: no subnet-id"),
             ]
         );
         assert!(r.serving);

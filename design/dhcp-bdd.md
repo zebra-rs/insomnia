@@ -195,7 +195,7 @@ Scenarios:
    - stop insomnia (`dhcp_node.sh … stop-insomnia`);
    - a new client still gets a lease;
    - start insomnia again: its log says the configuration is unchanged, and Kea is not reloaded.
-9. **Render-time skip:** a subnet whose range lies outside it is skipped with a warning naming it, while the rest is still served.
+9. **Render-time skip:** a range that lies outside its pool's subnet is skipped with a warning naming it, while the rest is still served.
 10. **`disable`, then `delete`:** clients get nothing, and `show dhcp server leases` answers that nothing is served.
 11. **Teardown.**
 
@@ -221,7 +221,7 @@ c2 (c0) ── lan2 ─┘
 ```
 
 - **`r2` serves only relayed traffic:** `listen-address 192.0.2.2` for v4 (Kea's UDP socket, DH8), `listen-interface wan1` for v6.
-- **One pool holds `10.1.0.0/24` and `10.2.0.0/24`.** A client class on `relay-agent-information circuit-id lan1` gets `10.1.0.50–59`.
+- **Pools `LAN1` (`10.1.0.0/24`) and `LAN2` (`10.2.0.0/24`).** A client class on `relay-agent-information circuit-id lan1` gets `10.1.0.50–59`, `LAN1`'s only range. (Planned as one pool holding both subnets; a pool is one subnet since 2026-12-02, `design/dhcp.md` §3.4.)
 
 Scenarios:
 1. **Subnet by giaddr:** `c1` gets an address in `10.1.0.50–59` (class matched), `c2` an address in `10.2.0.0/24`.
@@ -461,11 +461,12 @@ What the implementation changed against §3–§6, and why:
 - **Found by the suite:** Kea 2.4 answers NoAddrsAvail to a directly
   connected DHCPv6 client unless the subnet has an `interface`, so the
   renderer now fills it in (`design/dhcp.md` §7.4).
-- **§3.6 (S2).** A pool is one link, a shared network to Kea: giaddr or
-  link-address picks the pool, then any of its subnets may serve. The
-  DHCPv4 side keeps the planned single network (its 10.1.0.0/24 has only
-  the class range, so a client without circuit-id `lan1` can only get
-  10.2.0.0/24); the DHCPv6 subnets get a network each. Kea 2.4 receives
+- **§3.6 (S2).** giaddr or link-address picks the pool. The DHCPv4 side
+  was built as the planned single pool with two subnets, a shared network
+  to Kea, in which any of the subnets may serve. Since a pool is one
+  subnet (2026-12-02, `design/dhcp.md` §3.4) it is two pools, as the
+  DHCPv6 side always was; `LAN1` has only the class range, so only a
+  client with circuit-id `lan1` is served from it. Kea 2.4 receives
   DHCPv6 on each interface's link-local and ff02::1:2 sockets, and VyOS's
   `listen-interface` cannot name a unicast address, so the relay sends to
   ff02::1:2 on the server link.
