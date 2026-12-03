@@ -97,7 +97,8 @@ make -C bdd docs             # regenerate bdd/docs/<feature>.md from feature fil
 
 Direct invocation from `bdd/` once staged:
 `cargo test --test cucumber -- --concurrency=1 --tags "@ipsec_s2s"`.
-Logs land in `bdd/logs/<tag>_<node>.log` (zebra-rs), `.insomnia.log`, `.charon.log`,
+Logs land in `bdd/logs/<tag>_<node>.log` (zebra-rs), `.insomnia.log` (insomnia's own
+lines at debug, its libraries at info), `.charon.log`,
 `.keepalived.log`, `.relay.log` (the DHCP relay agent, debug level) and `.kea4.log` /
 `.kea6.log` (a standalone server's Kea, or the router's default-VRF Kea; per-VRF router
 instances log to `.kea4-<vrf>.log`).
@@ -302,6 +303,10 @@ commit.
   "option ntp_servers" …`) before asserting a lease variable.
   Gate the first `show` on `insomnia log … "show provider registered"`: the `show`
   steps fail on the first connection error instead of retrying while zebra-rs starts.
+- That line is a `debug` line, as are `firewall: nftables ruleset applied` and
+  `ipsec: swanctl configuration loaded`. Every node script therefore starts insomnia
+  with `RUST_LOG=info,insomnia=debug`, and a new script that starts insomnia must too:
+  at the default level the gate never appears and the step times out.
 
 ## Conventions
 

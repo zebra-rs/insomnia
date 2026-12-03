@@ -44,9 +44,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/kea_env.sh"
 
 # insomnia, in the node's mount namespace. Every connection retries
-# forever, so the start order against zebra-rs does not matter.
+# forever, so the start order against zebra-rs does not matter. Its own
+# lines are at debug (its libraries stay at info): the features wait for
+# "show provider registered", a debug line.
 start_insomnia() {
-    setsid insomnia --keepalived-control signal --dhcp-relay-control signal \
+    RUST_LOG=info,insomnia=debug setsid insomnia \
+        --keepalived-control signal --dhcp-relay-control signal \
         --kea-control socket --kea-state-dir /run/insomnia/kea-state \
         --kea-hooks-dir "$KEA_HOOKS" --kea-notify "$STAGE_BIN/insomnia-kea-notify" \
         >>"logs/$NS.insomnia.log" 2>&1 </dev/null &

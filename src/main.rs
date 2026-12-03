@@ -154,11 +154,17 @@ fn default_kea_hooks_dir() -> PathBuf {
 
 #[tokio::main]
 async fn main() {
+    // The line format of zebra-rs's terminal log: the source file and
+    // line of an event where its target (the module path) would be.
+    // `RUST_LOG` still filters by target.
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
+        .with_target(false)
+        .with_file(true)
+        .with_line_number(true)
         .init();
     let args = Args::parse();
 

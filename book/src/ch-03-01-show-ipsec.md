@@ -71,8 +71,10 @@ src 10.0.1.0/24 dst 10.0.2.0/24
 
 ## Reading the views together
 
-- config committed? → zebra-rs log shows
-  `ipsec: swanctl configuration loaded`.
+- config committed? → the insomnia log shows
+  `ipsec: swanctl configuration loaded`, a `debug` line
+  (`RUST_LOG=info,insomnia::ipsec=debug`). At `info` a load that
+  works logs nothing and one that fails is an `error` line.
 - charon accepted it? → `show vpn ipsec connections` lists the peer.
 - negotiation succeeded? → `show vpn ipsec sa` row is `up`.
 - kernel is encrypting? → `show vpn ipsec state` has the ESP SAs and

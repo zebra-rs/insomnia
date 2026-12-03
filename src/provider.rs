@@ -93,7 +93,10 @@ pub async fn run(host: String, backends: Backends) {
                 continue;
             }
         };
-        tracing::info!("show provider registered (firewall, ipsec, vrrp, dhcp, process)");
+        // A `debug` line: at `info` a start with nothing to report is
+        // quiet. The BDD features wait for it, so their node scripts run
+        // insomnia with `RUST_LOG=info,insomnia=debug`.
+        tracing::debug!("show provider registered (firewall, ipsec, vrrp, dhcp, process)");
 
         loop {
             match orders.message().await {

@@ -121,7 +121,8 @@ ZEBRA_HOSTNAME_STUB_DIR="/run/zebra-rs-bdd/hostname/$NS" \
 # --daemon does for zebra-rs; the pid file is swept by the harness and
 # by vrrp_node_stop.sh. Logs append across runs like every other daemon
 # log here; the harness reads them from the mark it took when this node
-# was spawned.
-setsid insomnia --keepalived-control signal \
+# was spawned. insomnia's own lines at debug (its libraries stay at
+# info): the features wait for "show provider registered", a debug line.
+RUST_LOG=info,insomnia=debug setsid insomnia --keepalived-control signal \
     >>"logs/$NS.insomnia.log" 2>&1 </dev/null &
 echo $! >"/tmp/$NS.insomnia.pid"
