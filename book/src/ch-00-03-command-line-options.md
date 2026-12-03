@@ -367,14 +367,26 @@ so a reboot clears every hold.
 ## Logging
 
 insomnia logs to standard output; under systemd that ends up in the
-journal (`journalctl -u insomnia`). The level is set with the
-`RUST_LOG` environment variable, using `tracing` filter syntax, and
-defaults to `info`:
+journal (`journalctl -u insomnia`). Each line carries the time, the
+level, and the source file and line it comes from, the format of
+zebra-rs's own log:
+
+```
+2026-12-03T00:42:39.778792Z  INFO src/vrrp.rs:186: vrrp: keepalived configuration loaded
+```
+
+The level is set with the `RUST_LOG` environment variable, using
+`tracing` filter syntax, and defaults to `info`. A filter names a
+module, not a file: `insomnia::vrrp` is `src/vrrp.rs`.
 
 ```console
 $ RUST_LOG=debug insomnia
 $ RUST_LOG=info,insomnia::vrrp=debug insomnia
 ```
+
+At `debug` the libraries insomnia is built with log too, and their
+lines carry the path the library had on the machine that built the
+binary.
 
 At `info`, every commit logs one line per backend it touches
 (`firewall: nftables ruleset applied`, `ipsec: swanctl configuration
