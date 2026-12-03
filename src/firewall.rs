@@ -96,7 +96,7 @@ async fn process(update: JsonConfigUpdate, state: &mut ShowState) {
         tracing::warn!("firewall: {warn}");
     }
     match nft_apply(&script).await {
-        Ok(()) => tracing::info!("firewall: nftables ruleset applied"),
+        Ok(()) => tracing::debug!("firewall: nftables ruleset applied"),
         Err(err) => {
             tracing::error!("firewall: nft apply failed: {err}");
             tracing::debug!("firewall: rejected script:\n{script}");

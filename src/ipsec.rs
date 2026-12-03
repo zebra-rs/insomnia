@@ -106,7 +106,7 @@ async fn process(update: JsonConfigUpdate, conf_dir: &Path, vici_socket: &Path) 
     }
     let why = match swanctl_apply(&conf, conf_dir, vici_socket).await {
         Ok(Applied::Loaded) => {
-            tracing::info!("ipsec: swanctl configuration loaded");
+            tracing::debug!("ipsec: swanctl configuration loaded");
             return;
         }
         Ok(Applied::NoSwanctl) => String::from("swanctl not available"),

@@ -138,7 +138,8 @@ mkdir -p /run/insomnia-pvt
 # nsenter --net, not `ip netns exec`: the latter remounts /sys, which hides
 # the host's bpffs (/sys/fs/bpf) where insomnia pins the programs systemd
 # attaches. A real insomnia runs in the host's mount namespace too.
-nsenter --net=/run/netns/pvt env RUST_LOG=info "$STAGE/bin/insomnia" \
+# insomnia's own lines at debug: "show provider registered" is one.
+nsenter --net=/run/netns/pvt env RUST_LOG=info,insomnia=debug "$STAGE/bin/insomnia" \
     --kea-control systemd --kea-hooks-dir /opt/kea/hooks \
     --keepalived-control systemd \
     --dhcp-relay-control signal --dhcp-relay-dir /run/insomnia-pvt/relay \

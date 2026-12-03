@@ -95,7 +95,8 @@ inspection (`BDD_KEEP=1 make -C bdd ipsec_s2s`); the next run's
 ## What lands where
 
 - `bdd/logs/<feature>_<node>.log` — the zebra-rs daemon log of each node.
-- `bdd/logs/<feature>_<node>.insomnia.log` — insomnia's log for that node.
+- `bdd/logs/<feature>_<node>.insomnia.log` — insomnia's log for that
+  node, with insomnia's own lines at `debug`.
 - `bdd/logs/<feature>_<node>.charon.log` — strongSwan's log (IPsec features).
 - `bdd/logs/<feature>_<node>.keepalived.log` — keepalived's log (VRRP features).
 - `bdd/logs/<feature>_<node>.relay.log` — the DHCP relay agent's log, at
@@ -142,7 +143,9 @@ The DHCP features use three more scripts:
 
 Gate a feature's first `show` step on the insomnia log line
 `show provider registered`: the show steps fail on a connection error
-instead of retrying while the daemons start.
+instead of retrying while the daemons start. It is a `debug` line, so
+the node scripts start insomnia with `RUST_LOG=info,insomnia=debug`;
+a new script that starts insomnia must do the same.
 
 `make -C bdd docs` regenerates one Markdown page per feature under
 `bdd/docs/` from the feature text.
