@@ -7,7 +7,7 @@
 # the work. The insomnia .deb pulls them in through its Depends and
 # Recommends (`[package.metadata.deb]` in Cargo.toml; a package added there
 # belongs here too). This script is for a host with no such package to do
-# it: one that runs insomnia from the source tree (`make run`), or the BDD
+# it: one that runs insomnia from the source tree (`make insomnia`), or the BDD
 # suite.
 #
 # What it installs, by backend:
@@ -229,7 +229,7 @@ if have_systemd; then
 fi
 info "Next steps:"
 info "  zebra-rs --feature insomnia    # the configuration owner, with insomnia's trees"
-info "  make run                       # here: build insomnia, run it against that zebra-rs"
+info "  make insomnia                  # here: build insomnia, run it against that zebra-rs"
 if [ "$INSTALL_BDD" -eq 1 ]; then
     info "  make -C bdd run                # the BDD suite"
 fi
