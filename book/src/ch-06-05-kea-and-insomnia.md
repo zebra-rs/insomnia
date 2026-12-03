@@ -152,7 +152,6 @@ kea-dhcp4 default: configuration unchanged
 kea-dhcp4 default: stopped (nothing to serve)
 kea-dhcp4 default: stopped by an operator (stop process); configuration written, not loaded
 dhcp-relay: relay agent loaded 2 DHCPv4 and 1 DHCPv6 listen interfaces
-dhcp-relay: relay configuration unchanged
 dhcp-relay: relay agent stopped (no configuration)
 dhcp-server: service dhcp-server pool LAN range bad skipped: not inside the subnet
 ```
@@ -160,6 +159,11 @@ dhcp-server: service dhcp-server pool LAN range bad skipped: not inside the subn
 One line per instance and commit says what is being served. Everything
 skipped is one `warn` line naming it and the reason. A render never
 fails a commit.
+
+The relay configuration is also rendered on every link and address
+event, nearly always to the file already in place. That is a `debug`
+line, `dhcp-relay: relay configuration unchanged`, so a busy host does
+not fill the log with it.
 
 ## Differences from VyOS
 

@@ -176,7 +176,9 @@ async fn apply(relayd: &Relayd, trees: &mut Trees, links: &Snapshot) {
             config.dhcp4.len(),
             config.dhcp6.len()
         ),
-        Ok(Applied::Unchanged) => tracing::info!("dhcp-relay: relay configuration unchanged"),
+        // Every link and address event renders again, nearly always to
+        // the file already in place: at `info` this was a line per event.
+        Ok(Applied::Unchanged) => tracing::debug!("dhcp-relay: relay configuration unchanged"),
         Ok(Applied::Stopped) => {
             tracing::info!("dhcp-relay: relay agent stopped (no configuration)")
         }

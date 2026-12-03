@@ -184,8 +184,11 @@ async fn apply(ka: &Keepalived, state: &mut State, links: &Snapshot) {
             Ok(applied) => {
                 match applied {
                     Applied::Loaded => tracing::info!("{scope}: keepalived configuration loaded"),
+                    // Seen when insomnia starts beside the file of its
+                    // last run, so at every start of a host with no
+                    // VRRP: nothing happened, and `info` need not say so.
                     Applied::Unchanged => {
-                        tracing::info!("{scope}: keepalived configuration unchanged")
+                        tracing::debug!("{scope}: keepalived configuration unchanged")
                     }
                     Applied::Stopped => {
                         tracing::info!("{scope}: keepalived stopped (no configuration)")
