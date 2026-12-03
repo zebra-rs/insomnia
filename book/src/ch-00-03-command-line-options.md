@@ -380,9 +380,10 @@ At `info`, every commit logs one line per backend it touches
 (`firewall: nftables ruleset applied`, `ipsec: swanctl configuration
 loaded`, `vrrp: keepalived configuration loaded`,
 `kea-dhcp4 default: config-reload: …`, `dhcp-relay: relay agent
-loaded …`, or `… unchanged`). Every rule, peer, group, subnet or
-interface the renderer had to skip is a `warn` line naming it and the
-reason.
+loaded …`). A keepalived or relay configuration found already in place
+is a `debug` line (`… unchanged`); Kea's is `info`. Every rule, peer,
+group, subnet or interface the renderer had to skip is a `warn` line
+naming it and the reason.
 
 ## External programs
 

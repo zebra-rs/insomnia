@@ -423,7 +423,6 @@ After each `commit` the insomnia log shows one of:
 
 ```
 vrrp: keepalived configuration loaded
-vrrp: keepalived configuration unchanged
 vrrp: keepalived stopped (no configuration)
 ```
 

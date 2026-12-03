@@ -60,7 +60,6 @@ withdraws every group and keeps running.
 
 ```
 vrrp: keepalived configuration loaded
-vrrp: keepalived configuration unchanged
 vrrp: keepalived stopped (no configuration)
 vrrp: keepalived not running; configuration rendered to … but not loaded
 vrrp: group WAN: vrid is required but not set; skipped
@@ -69,6 +68,10 @@ vrrp: group WAN: vrid is required but not set; skipped
 Every skipped group is one `warn` line naming the group and the reason;
 the rest of the configuration is loaded regardless. A render never
 fails a commit.
+
+When insomnia starts and finds the file of its last run already in
+place, nothing is loaded and nothing is logged at `info`. That is a
+`debug` line, `vrrp: keepalived configuration unchanged`.
 
 ## Differences from VyOS
 
