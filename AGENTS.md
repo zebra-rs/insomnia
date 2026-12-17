@@ -216,6 +216,15 @@ section: systemd ignores it in `[Service]` and would run the daemon unbound) and
 `BPFProgram=sock_create:` on the same path. In signal/socket mode the harness owns the
 processes: `show process` reads pid files and the actions are refused.
 
+Where AppArmor runs, the Kea packages attach a profile to `/usr/sbin/kea-dhcp{4,6}` that
+allows only the stock directories. `packaging/apparmor/insomnia-kea` (installed in
+`/etc/apparmor.d`, loaded by postinst) holds the named profiles `insomnia-kea-dhcp{4,6}`
+with insomnia's paths; the Kea units name them in `AppArmorProfile=`, and `kea.rs` runs
+its `kea-dhcp{4,6} -t` check under them (`src/apparmor.rs`). A path Kea gains (a hook
+library elsewhere, a new file in the instance directory) needs a rule there, and a unit
+test compares the profile with the units and `Kea`'s paths. A denial is in
+`journalctl -k`, not in Kea's message.
+
 ### Show commands
 
 Firewall show answers from the last committed model plus live counters fetched from

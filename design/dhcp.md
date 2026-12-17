@@ -5,7 +5,7 @@ agent (§10, insomnia PR #19), the `service dhcp-relay` / `dhcpv6-relay` trees
 with their `vrf` lists, and the relay backend and statistics (zebra-rs branch
 `service-dhcp-relay`, insomnia branch `dhcp-relay-backend`). The server is
 implemented (2026-11-09; zebra-rs#2619, insomnia#22): work items 1–9 of §17
-except the AppArmor profiles. Per-VRF instances run under systemd since the
+except the AppArmor profiles, which followed on 2026-12-17 (§8.3). Per-VRF instances run under systemd since the
 VRF binding of `design/process.md` §4 (branch `process-vrf`). §22 records
 what the implementation changed. This document settles open decision D9 in `design/vyos-gap.md`, which
 ranks DHCP second among the missing insomnia-shaped features, after NAT.
@@ -622,8 +622,8 @@ SystemCallArchitectures=native
   (§15). It would restore the mitigation Canonical's triage of the 2025 CVEs
   assumes.
 
-**As built (2026-11-09).** The units ship without `AppArmorProfile=`
-until the profiles exist (work item 7 is otherwise done). They were run as
+**As built (2026-11-09).** The units shipped without `AppArmorProfile=`
+until the profiles existed (see below). They were run as
 transient units with every `[Service]` sandbox line, `DynamicUser=` standing
 in for `_kea` (no Kea package on the test host), in a scratch network
 namespace: both instances served a real client (`CapEff` 0x2400), hooks
@@ -634,6 +634,47 @@ lease files were 0640. VRF instances (`@red`) are bound by the template's
 `bdd/tests/scripts/vrf_units.sh` runs the shipped template under systemd
 and checks the binding, a lease in the VRF, and `stop|start|restart
 process`.
+
+**AppArmor, as built (2026-12-17).** Until then every host with AppArmor
+and the Kea packages could not serve DHCP at all. The first commit of a
+pool ended in "Kea refused the configuration …: Unable to open file
+/run/insomnia/kea/default/kea-dhcp4.conf". The plan above was wrong on one
+point and silent on another:
+
+- **The distribution's profile does apply.** It is attached to the path of
+  the binary, `/usr/sbin/kea-dhcp4`, not to the paths Kea opens. So it
+  confines every Kea that nothing puts under another profile. That includes
+  the unit (it could not create its pid file or lock) and the `kea-dhcp4
+  -t` insomnia runs before a first start (it could not read the file).
+- **So two things ask for the named profile.** The units do, with
+  `AppArmorProfile=-insomnia-kea-dhcp{4,6}`. insomnia does for `-t`
+  (`src/apparmor.rs`): it writes `exec <profile>` to the child's
+  `attr/apparmor/exec` before `exec`, which is what `aa_change_onexec(3)`
+  does. When AppArmor is on and the profile is not loaded, it logs a
+  warning that names the profile, since Kea's own message does not point
+  at AppArmor.
+- **No child profiles.** `NoNewPrivileges=` is set, and under it the kernel
+  refuses an `exec` that changes profile ("no new privs", checked on Linux
+  6.8). `kea-lfc` and `kea-notify` therefore run under the profile of
+  their Kea (`ix`), which has the two rules they need.
+- **`attach_disconnected` on the DHCPv6 profile.** The unit has a mount
+  namespace of its own, and insomnia binds the `events` socket outside it.
+  Without the flag kea-notify's datagram is refused as a "disconnected
+  path".
+- **No `owner` in the rules.** The configuration is root's and Kea runs as
+  `_kea`; `-t` runs as root.
+- **Loading.** postinst loads the file with `apparmor_parser -r` when
+  `aa-enabled` says AppArmor is on, before it starts insomnia. Each
+  profile includes `local/insomnia-kea-dhcp{4,6}` when that file exists.
+- **Checked** on Ubuntu 24.04 (Kea 2.4.1, Linux 6.8, AppArmor enforcing)
+  with the shipped units under other names in a scratch namespace, as
+  `_kea`: a DHCPv4 and a DHCPv6 lease, `config-test` and `config-reload`,
+  lease file cleanup, a kea-notify datagram, and no denial in the kernel
+  log. `vrf_units.sh` was not run: it predates Kea packages on the test
+  host and runs an unpacked Kea, which the profile does not cover (its
+  drop-in takes `AppArmorProfile=` back).
+- **Not covered.** The profiles name the default `--kea-dir` and
+  `--kea-state-dir` (the units do too) and `/usr/lib/insomnia/kea-notify`.
 
 Packaging takes the lesson of PR #18: the template units are plain `assets`,
 not extra `systemd-units` entries. Under cargo-deb 3.7.0, a second entry with
@@ -936,7 +977,7 @@ In order within each track; each item is one PR.
 
 Server track: 1–2, 3, 4, 5, 6, 7, then 8–9. Status 2026-11-09: 1–9 built
 together (zebra-rs `service-dhcp-server`, insomnia `dhcp-server`), less the
-AppArmor profiles of item 7; 10–12 done with the relay. The relay track (10–11) can
+AppArmor profiles of item 7 (done 2026-12-17, §8.3); 10–12 done with the relay. The relay track (10–11) can
 start once item 1 lands. Item 12 follows each track.
 
 ## 18. Spike, before item 4

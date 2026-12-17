@@ -25,6 +25,7 @@ use clap::Parser;
 use tokio::sync::mpsc;
 
 mod api;
+mod apparmor;
 mod dhcp4;
 mod dhcp6;
 mod dhcp_relay;

@@ -108,6 +108,10 @@ cat >"$UNITS/insomnia-kea-dhcp4@.service.d/test.conf" <<EOF
 [Service]
 User=root
 Group=root
+# This Kea is the unpacked tree, started through a shell: not what the
+# shipped AppArmor profile allows. An empty value takes the template's
+# AppArmorProfile= back.
+AppArmorProfile=
 NetworkNamespacePath=/run/netns/pvt
 BindReadOnlyPaths=$KP/usr/sbin:/opt/kea/sbin $LIB:/opt/kea/lib $LIB/kea/hooks:/opt/kea/hooks
 Environment=LD_LIBRARY_PATH=/opt/kea/lib KEA_LFC_EXECUTABLE=/opt/kea/sbin/kea-lfc

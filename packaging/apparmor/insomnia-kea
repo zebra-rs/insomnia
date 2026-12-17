@@ -1,0 +1,106 @@
+# AppArmor profiles for the Kea instances insomnia drives:
+# insomnia-kea-dhcp4@<vrf>.service and insomnia-kea-dhcp6@<vrf>.service
+# (design/dhcp.md §8.3). Installed as /etc/apparmor.d/insomnia-kea.
+#
+# The Kea packages attach their own profiles to /usr/sbin/kea-dhcp{4,6} by
+# path. Those allow the stock locations only (/etc/kea, /run/kea,
+# /var/lib/kea), so a Kea that insomnia starts on a configuration under
+# /run/insomnia/kea cannot even read it. The profiles here are the
+# distribution's rules with insomnia's paths. They have a name and no
+# attachment, so they confine nothing by themselves and leave a stock
+# kea-dhcp4-server.service alone:
+#   - the template units ask for them with AppArmorProfile=;
+#   - insomnia asks for them when it runs `kea-dhcp{4,6} -t` on a
+#     configuration before the first start (src/apparmor.rs).
+#
+# `<vrf>` is the `*` in every path. Rules carry no `owner`: the
+# configuration is root's and Kea runs as _kea, and `-t` runs as root.
+
+abi <abi/3.0>,
+
+include <tunables/global>
+
+profile insomnia-kea-dhcp4 {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/openssl>
+
+  # Port 67, the raw sockets DHCPv4 needs for clients without an address,
+  # and a socket bound to a member interface of the instance's VRF.
+  capability net_bind_service,
+  capability net_raw,
+
+  network inet dgram,
+  network inet stream,
+  network netlink raw,
+  network packet raw,
+
+  /usr/sbin/kea-dhcp4 mr,
+  # Lease file cleanup. `ix`, not a profile of its own: the units set
+  # NoNewPrivileges=, under which the kernel refuses a transition to
+  # another profile.
+  /usr/sbin/kea-lfc mrix,
+
+  # The instance directory: the configuration insomnia renders, and
+  # Kea's control socket, pid file and logger lock (KEA_PIDFILE_DIR,
+  # KEA_LOCKFILE_DIR in the unit).
+  /run/insomnia/kea/*/ r,
+  /run/insomnia/kea/*/kea-dhcp4.conf r,
+  /run/insomnia/kea/*/kea-dhcp4.kea-dhcp4.pid rw,
+  /run/insomnia/kea/*/logger_lockfile rwk,
+  /run/insomnia/kea/*/kea4-ctrl-socket rw,
+  /run/insomnia/kea/*/kea4-ctrl-socket.lock rwk,
+
+  # Leases; this includes .completed, .output, .pid, .[0-9]
+  /var/lib/insomnia/kea/*/ r,
+  /var/lib/insomnia/kea/*/kea-leases4.csv* rw,
+
+  # Site-specific additions and overrides.
+  include if exists <local/insomnia-kea-dhcp4>
+}
+
+# attach_disconnected: the unit runs in a mount namespace of its own (the
+# systemd sandbox), and insomnia binds the `events` socket outside it. From
+# inside, the kernel sees that socket's path as disconnected from the
+# namespace's root and refuses the lookup unless this flag is set.
+profile insomnia-kea-dhcp6 flags=(attach_disconnected) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/openssl>
+
+  # Port 547, and a socket bound to a member interface of the
+  # instance's VRF.
+  capability net_bind_service,
+  capability net_raw,
+
+  network inet6 dgram,
+  network inet6 stream,
+  network netlink raw,
+  network packet raw,
+
+  /usr/sbin/kea-dhcp6 mr,
+  /usr/sbin/kea-lfc mrix,
+
+  /run/insomnia/kea/*/ r,
+  /run/insomnia/kea/*/kea-dhcp6.conf r,
+  /run/insomnia/kea/*/kea-dhcp6.kea-dhcp6.pid rw,
+  /run/insomnia/kea/*/logger_lockfile rwk,
+  /run/insomnia/kea/*/kea6-ctrl-socket rw,
+  /run/insomnia/kea/*/kea6-ctrl-socket.lock rwk,
+
+  # Leases, and the server DUID.
+  /var/lib/insomnia/kea/*/ r,
+  /var/lib/insomnia/kea/*/kea-leases6.csv* rw,
+  /var/lib/insomnia/kea/*/kea-dhcp6-serverid rw,
+
+  # The run_script hook runs kea-notify through the link insomnia puts in
+  # the instance directory; kea-notify sends one datagram to the `events`
+  # socket beside that link (design/dhcp.md §7.5). `ix` for the reason
+  # given at kea-lfc above.
+  /run/insomnia/kea/*/kea-notify r,
+  /usr/lib/insomnia/kea-notify mrix,
+  /run/insomnia/kea/*/events w,
+
+  # Site-specific additions and overrides.
+  include if exists <local/insomnia-kea-dhcp6>
+}
