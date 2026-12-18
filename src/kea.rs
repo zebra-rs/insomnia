@@ -23,6 +23,11 @@
 //!    with `kea-dhcp{4,6} -t` and `systemctl start` the instance. In
 //!    socket mode there is nobody to start it.
 //!
+//! Where AppArmor runs, the unit and the `-t` check both run Kea under
+//! the named profile `insomnia-kea-dhcp{4,6}` the package ships
+//! (`crate::apparmor`, design/dhcp.md §8.3): the profile the Kea package
+//! attaches to the binary does not allow the paths above.
+//!
 //! A configuration change therefore never restarts Kea: VyOS restarts
 //! it on every commit, which drops the packets that arrive meanwhile
 //! and lets a configuration Kea rejects take the service down.
@@ -34,6 +39,7 @@ use anyhow::Context;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::apparmor;
 use crate::process::{self, Registry, Runner};
 
 /// How insomnia gets a Kea instance to run.
@@ -65,6 +71,16 @@ impl Family {
         match self {
             Family::V4 => "kea-dhcp4",
             Family::V6 => "kea-dhcp6",
+        }
+    }
+
+    /// The AppArmor profile of the family's instances
+    /// (`packaging/apparmor/insomnia-kea`), which the template units name
+    /// in `AppArmorProfile=`.
+    pub fn profile(self) -> &'static str {
+        match self {
+            Family::V4 => "insomnia-kea-dhcp4",
+            Family::V6 => "insomnia-kea-dhcp6",
         }
     }
 
@@ -370,13 +386,26 @@ async fn write_conf(path: &Path, text: &str) -> anyhow::Result<()> {
 
 /// `kea-dhcp{4,6} -t <file>`: `None` when the file passes (or there is
 /// no Kea binary to ask), else Kea's error.
+///
+/// Kea runs under the AppArmor profile its unit will run under. Left to
+/// the profile the Kea package attaches to the binary, it could not open
+/// the file at all.
 async fn check(family: Family, conf: &Path) -> Option<String> {
-    let output = match tokio::process::Command::new(family.daemon())
-        .arg("-t")
-        .arg(conf)
-        .output()
-        .await
-    {
+    let mut command = tokio::process::Command::new(family.daemon());
+    command.arg("-t").arg(conf);
+    match apparmor::profile(family.profile()) {
+        apparmor::Profile::Loaded => apparmor::confine(&mut command, family.profile()),
+        apparmor::Profile::Missing => tracing::warn!(
+            "{}: AppArmor is on and profile {} is not loaded \
+             (/etc/apparmor.d/insomnia-kea); the profile of the Kea package applies, \
+             which does not let Kea read {}",
+            family.daemon(),
+            family.profile(),
+            conf.display()
+        ),
+        apparmor::Profile::Off => {}
+    }
+    let output = match command.output().await {
         Ok(output) => output,
         Err(err) => {
             tracing::warn!("{}: cannot run -t: {err}", family.daemon());
@@ -485,6 +514,67 @@ mod tests {
         // A 15-character VRF name stays far below sun_path's 108 bytes.
         let longest = kea.socket(Family::V4, "abcdefghijklmno");
         assert!(longest.as_os_str().len() < 60);
+    }
+
+    /// The unit, the profile file and `Family::profile` name the same
+    /// profile, and the profile allows what the unit runs and the files
+    /// `Kea`'s paths name. A profile that misses one of them is a Kea
+    /// that does not start where AppArmor runs.
+    #[test]
+    fn apparmor_profiles_match_the_units() {
+        let profiles = include_str!("../packaging/apparmor/insomnia-kea");
+        let kea = kea();
+        for (family, unit) in [
+            (
+                Family::V4,
+                include_str!("../packaging/systemd/insomnia-kea-dhcp4@.service"),
+            ),
+            (
+                Family::V6,
+                include_str!("../packaging/systemd/insomnia-kea-dhcp6@.service"),
+            ),
+        ] {
+            let name = family.profile();
+            // `-`: the unit still starts where the profile is not loaded.
+            assert!(
+                unit.lines()
+                    .any(|l| l == format!("AppArmorProfile=-{name}")),
+                "{name}: not asked for by the unit"
+            );
+            let start = profiles
+                .find(&format!("\nprofile {name} "))
+                .unwrap_or_else(|| panic!("{name}: no such profile"));
+            let body = &profiles[start..];
+            let body = &body[..body.find("\n}\n").expect("profile end")];
+            let exec = unit
+                .lines()
+                .find_map(|l| l.strip_prefix("ExecStart="))
+                .and_then(|l| l.split(' ').next())
+                .expect("ExecStart=");
+            for path in [
+                PathBuf::from(exec),
+                kea.conf(family, "*"),
+                kea.socket(family, "*"),
+                kea.pid_file(family, "*"),
+                kea.lease_file(family, "*"),
+            ] {
+                let path = path.display().to_string();
+                assert!(
+                    body.lines()
+                        .any(|l| l.trim_start().starts_with(&format!("{path} "))
+                            || l.trim_start().starts_with(&format!("{path}* "))),
+                    "{name}: no rule for {path}"
+                );
+            }
+        }
+        // kea-notify, through the link in the instance directory.
+        for path in [kea.notify.clone(), kea.notify_link("*")] {
+            assert!(
+                profiles.contains(&format!("\n  {} ", path.display())),
+                "no rule for {}",
+                path.display()
+            );
+        }
     }
 
     #[test]

@@ -42,6 +42,13 @@ StateDirectoryMode=0750
 # Port 67/547, and the raw DHCPv4 sockets.
 AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
+# Where AppArmor runs, the named profile of /etc/apparmor.d/insomnia-kea.
+# It takes the place of the profile the Kea package attaches to
+# /usr/sbin/kea-dhcp4, which allows only /etc/kea, /run/kea and
+# /var/lib/kea: under that one Kea cannot read its configuration here.
+# The `-` lets the unit start where the profile is not loaded (no
+# AppArmor, as on the ISO).
+AppArmorProfile=-insomnia-kea-dhcp4
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/run/insomnia/kea/%i

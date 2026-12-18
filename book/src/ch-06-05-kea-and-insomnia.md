@@ -31,6 +31,32 @@ open raw sockets. They are never enabled; insomnia starts and stops
 them. insomnia never uses Kea's control agent or a TCP port: the
 control socket is the only channel.
 
+### AppArmor
+
+On a host where AppArmor runs (Ubuntu by default), the Kea packages
+confine `kea-dhcp4` and `kea-dhcp6` to their stock directories
+(`/etc/kea`, `/run/kea`, `/var/lib/kea`). The insomnia package
+therefore ships two profiles of its own, `insomnia-kea-dhcp4` and
+`insomnia-kea-dhcp6`, in `/etc/apparmor.d/insomnia-kea`. They are the
+distribution's rules with the directories above. The units ask for
+them, and so does insomnia when it checks a configuration before a
+first start. A `kea-dhcp4-server.service` of the distribution is not
+affected.
+
+Installing the package loads the profiles. When they are missing,
+Kea cannot read its configuration and the log says so:
+
+```
+kea-dhcp4: AppArmor is on and profile insomnia-kea-dhcp4 is not loaded (/etc/apparmor.d/insomnia-kea); …
+kea-dhcp4 default: Kea refused the configuration and keeps running its previous one: Syntax check failed with: Unable to open file /run/insomnia/kea/default/kea-dhcp4.conf
+```
+
+Load them by hand with
+`apparmor_parser -r /etc/apparmor.d/insomnia-kea`, and see what the
+kernel refused with `journalctl -k | grep apparmor`. Site rules, for a
+hook library outside the usual directory for example, go in
+`/etc/apparmor.d/local/insomnia-kea-dhcp4` (or `…-dhcp6`).
+
 Because Kea is its own service, restarting or upgrading insomnia never
 interrupts DHCP. Kea keeps answering while insomnia is away, and the
 new insomnia renders the same file and finds nothing to do.

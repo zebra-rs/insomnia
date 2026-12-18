@@ -5,6 +5,18 @@ set -e
 # `swanctl -q` need root), so unlike zebra-rs there is no service group to
 # create and no file capabilities to grant here.
 
+# The AppArmor profiles of the Kea template units. Loaded here, before
+# insomnia starts below and may start a Kea: at boot apparmor.service loads
+# everything under /etc/apparmor.d, but that has already run. What
+# dh_apparmor generates, without the local/ file (the profiles include
+# theirs only `if exists`). Nothing to do where AppArmor is not on.
+PROFILES=/etc/apparmor.d/insomnia-kea
+if [ "$1" = "configure" ] && [ -f "$PROFILES" ]; then
+    if aa-enabled --quiet 2>/dev/null; then
+        apparmor_parser -r -T -W "$PROFILES" || true
+    fi
+fi
+
 # cargo-deb injects the generated systemd fragments here: daemon-reload,
 # enable + start on install, restart-after-upgrade.
 #DEBHELPER#
